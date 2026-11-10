@@ -1,0 +1,3 @@
+[submodule "src/submodules/mvsplat"]
+	path = src/submodules/mvsplat
+	url = https://github.com/donydchen/mvsplat.git
