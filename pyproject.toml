@@ -11,7 +11,21 @@ dependencies = [
     "torch>=2.14.0",
     "torchao>=0.18.0",
     "torchvision>=0.24.0",
+    "mvsplat",
 ]
+
+[tool.uv.workspace]
+members = ["src/models/mvsplat"]
+
+# The rasterizer's setup.py imports torch without declaring a build dependency.
+# Workspace settings are read from this file, not from the member.
+[tool.uv]
+extra-build-dependencies = { "diff-gaussian-rasterization" = [
+    "torch>=2.14.0",
+    "setuptools>=77",
+    "wheel",
+    "ninja",
+] }
 
 [[tool.uv.index]]
 name = "pytorch-cu132"
@@ -21,3 +35,4 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cu132" }
 torchvision = { index = "pytorch-cu132" }
+mvsplat = { workspace = true }
