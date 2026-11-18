@@ -1,0 +1,30 @@
+# Mixed-precision PTQ for MVSplat on RealEstate10K.
+#
+# quantization is an ordered map consumed by torchao.quantization.FqnToConfig.
+# The first matching key wins. A key is an exact module FQN or a Python regex
+# prefixed with "re:" (re.fullmatch, backslashes escaped for YAML).
+# A null value leaves that module in full precision. Any other value is a
+# torchao config_from_dict document: _type, _version, _data.
+#
+# Geometry-critical modules stay FP32: cost volume, depth, and the
+# opacity / scale / rotation heads (to_gaussians, to_disparity). The CNN
+# backbone stays FP32. The multi-view transformer projections are W8A8.
+#
+# Uniform baselines use the same _data shape with a different _type on the
+# transformer entry:
+#   Int8DynamicActivationInt8WeightConfig   W8A8
+#   Int4WeightOnlyConfig                    W4A16  (_data: {group_size: 128})
+#   Int8DynamicActivationIntxWeightConfig   W4A8
+#     _data.weight_dtype: {_type: torch.dtype, _data: int4}
+
+model_name: mvsplat
+experiment_name: mvsplat_re10k_mixed_backbone_w8a8
+
+quantization:
+  "re:encoder\\.depth_predictor\\..+": null
+  "re:encoder\\.gaussian_adapter(?:\\..+)?": null
+  "re:encoder\\.backbone\\.backbone\\..+": null
+  "re:encoder\\.backbone\\.transformer\\..*(?:q_proj|k_proj|v_proj|merge|mlp\\.[02])":
+    _type: Int8DynamicActivationInt8WeightConfig
+    _version: 2
+    _data: {}

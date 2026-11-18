@@ -1508,7 +1508,7 @@ requires-dist = [
     { name = "torch", specifier = ">=2.14.0", index = "https://download.pytorch.org/whl/cu132" },
     { name = "torchvision", specifier = ">=0.24.0", index = "https://download.pytorch.org/whl/cu132" },
     { name = "tqdm", specifier = "==4.66.4" },
-    { name = "wandb", specifier = "==0.17.0" },
+    { name = "wandb", specifier = "==0.17.2" },
 ]
 
 [[package]]
@@ -2184,6 +2184,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "mvsplat" },
+    { name = "pyyaml" },
     { name = "torch" },
     { name = "torchao" },
     { name = "torchvision" },
@@ -2192,6 +2193,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "mvsplat", virtual = "src/models/mvsplat" },
+    { name = "pyyaml", specifier = ">=6" },
     { name = "torch", specifier = ">=2.14.0", index = "https://download.pytorch.org/whl/cu132" },
     { name = "torchao", specifier = ">=0.18.0" },
     { name = "torchvision", specifier = ">=0.24.0", index = "https://download.pytorch.org/whl/cu132" },
@@ -2697,7 +2699,7 @@ wheels = [
 
 [[package]]
 name = "wandb"
-version = "0.17.0"
+version = "0.17.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2713,13 +2715,13 @@ dependencies = [
     { name = "setuptools" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ee/c7/1088413798f7c5897b438d802bf4d42bc724c7a1438eb4517e6d3a091cf2/wandb-0.17.0-py3-none-any.whl", hash = "sha256:b1b056b4cad83b00436cb76049fd29ecedc6045999dcaa5eba40db6680960ac2", size = 2121807, upload-time = "2024-05-07T22:08:37.006Z" },
-    { url = "https://files.pythonhosted.org/packages/c1/f2/07487cb8b579db760d4a62e69d4c83f2700b437b91656d9d29d250c7d4b5/wandb-0.17.0-py3-none-macosx_10_9_x86_64.whl", hash = "sha256:e1e6f04e093a6a027dcb100618ca23b122d032204b2ed4c62e4e991a48041a6b", size = 6747356, upload-time = "2024-05-07T22:08:41.646Z" },
-    { url = "https://files.pythonhosted.org/packages/28/a4/5372a595a4e8dcbafb3e7bef58ec494979a92d6ed2d722e5f3a4b9a764b5/wandb-0.17.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:feeb60d4ff506d2a6bc67f953b310d70b004faa789479c03ccd1559c6f1a9633", size = 6747355, upload-time = "2024-05-07T22:08:44.486Z" },
-    { url = "https://files.pythonhosted.org/packages/e1/da/a70556446937d80ba6b8a86f99353a66e391b85aa26bc657d1c5d8df8114/wandb-0.17.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:b7bed8a3dd404a639e6bf5fea38c6efe2fb98d416ff1db4fb51be741278ed328", size = 6296166, upload-time = "2024-05-07T22:08:48.25Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/49/fd266df341165c7ed94f0e9875bb20cc75a59b1dd9b6f6a51a31db5f8527/wandb-0.17.0-py3-none-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:56a1dd6e0e635cba3f6ed30b52c71739bdc2a3e57df155619d2d80ee952b4201", size = 6676687, upload-time = "2024-05-07T22:08:51.705Z" },
-    { url = "https://files.pythonhosted.org/packages/61/be/0dc34b912d9eaff885034526f2e66dbc3eb0bed4c00ef217e50edaea1a94/wandb-0.17.0-py3-none-win32.whl", hash = "sha256:1f692d3063a0d50474022cfe6668e1828260436d1cd40827d1e136b7f730c74c", size = 6740938, upload-time = "2024-05-07T22:08:55.336Z" },
-    { url = "https://files.pythonhosted.org/packages/c1/00/ce87cdf89c8b4d6414d65b3359b14684fc36477d838d3fdea38c1ae24638/wandb-0.17.0-py3-none-win_amd64.whl", hash = "sha256:ab582ca0d54d52ef5b991de0717350b835400d9ac2d3adab210022b68338d694", size = 6740941, upload-time = "2024-05-07T22:08:58.901Z" },
+    { url = "https://files.pythonhosted.org/packages/53/57/0c456f9ccd12c6e5256346d3b70c516820bcd3f76eab9d287458e190a5cb/wandb-0.17.2-py3-none-any.whl", hash = "sha256:4bd351be28cea87730365856cfaa72f72ceb787accc21bad359dde5aa9c4356d", size = 2097142, upload-time = "2024-06-17T19:03:22.289Z" },
+    { url = "https://files.pythonhosted.org/packages/5f/d1/4fa440a563ecb8cd3169a8e0d7b60507b1a5a5fe1a267c894a96de35bdd6/wandb-0.17.2-py3-none-macosx_10_9_x86_64.whl", hash = "sha256:638353a2d702caedd304a5f1e526ef93a291c984c109fcb444262a57aeaacec9", size = 6761334, upload-time = "2024-06-17T19:03:30.4Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/3c/42aa057d5cbc545950e7f4497e66d56a39a0aa9511ee6baffbdef52d508e/wandb-0.17.2-py3-none-macosx_11_0_arm64.whl", hash = "sha256:824e33ca77af87f87a9cf1122acba164da5bf713adc9d67332bc686028921ec9", size = 6761336, upload-time = "2024-06-17T19:03:37.535Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/53/4556038a5512df7b4c0d0249c44fc567c12b897152af283346f06110b128/wandb-0.17.2-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:032ca5939008643349af178a8b66b8047a1eefcb870c4c4a86e22acafde6470f", size = 6469277, upload-time = "2024-06-17T19:03:44.769Z" },
+    { url = "https://files.pythonhosted.org/packages/63/e1/58228d3ff0a23610e614573e28a73b6207b263fa77f5a7f8353ddcbb0213/wandb-0.17.2-py3-none-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:9558bab47a0c8ac4f22cfa2d43f91d1bc1f75d4255629286db674fe49fcd30e5", size = 6864623, upload-time = "2024-06-17T19:03:50.712Z" },
+    { url = "https://files.pythonhosted.org/packages/72/1c/22d5b2137963a552f7c948600a23c334b757c53966dab209540d5d57806f/wandb-0.17.2-py3-none-win32.whl", hash = "sha256:4bc176e3c81be216dc889fcd098341eb17a14b04e080d4343ce3f0b1740abfc1", size = 6760283, upload-time = "2024-06-17T19:03:58.372Z" },
+    { url = "https://files.pythonhosted.org/packages/11/99/e109316456f5a95892219e551c9073d75afc6d7d7f8bee24d6c37d63535c/wandb-0.17.2-py3-none-win_amd64.whl", hash = "sha256:62cd707f38b5711971729dae80343b8c35f6003901e690166cc6d526187a9785", size = 6760286, upload-time = "2024-06-17T19:04:06.109Z" },
 ]
 
 [[package]]
