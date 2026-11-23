@@ -1,0 +1,229 @@
+"""Measure timing, peak VRAM, PSNR, and LPIPS for a base or quantized model.
+
+Quantized model (model and experiment come from the YAML):
+
+    python src/evaluate.py --weights ckpt/re10k.ckpt --config configs/mvsplat.yaml
+
+Base model:
+
+    python src/evaluate.py --weights ckpt/re10k.ckpt --model mvsplat --experiment re10k
+
+Works with checkouts under src/models that use the MVSplat / pixelSplat /
+DepthSplat layout. Scenes come from the checkout's test set with its
+evaluation view sampler, so base and quantized runs see the same views.
+
+Per scene, encode and render are timed separately with CUDA events. Peak VRAM
+is the most memory allocated during encode + render, which includes the
+model's weights. The LPIPS network is excluded. PSNR and LPIPS are averaged
+over the scene's target views, using the checkout's own metric functions.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+import torch
+from torch import nn
+from torch.utils.data import default_collate
+
+from config import load_config
+from harness import find_checkout, load_model
+from harness.feedforward import resolve_hydra_experiment
+from quantize import quantize_model
+
+
+def load(args: argparse.Namespace) -> tuple[nn.Module, Path, str]:
+    """Return (model on GPU in eval mode, checkout root, Hydra experiment)."""
+    if args.config is not None:
+        experiment = load_config(args.config)
+        model_name, experiment_name = experiment.model_name, experiment.experiment_name
+        model = quantize_model(experiment, args.weights, device="cuda")
+    else:
+        model_name, experiment_name = args.model, args.experiment
+        model = load_model(model_name, args.weights, experiment_name).to("cuda")
+    model.eval()
+
+    root = find_checkout(model_name.strip().lower())
+    if root is None:
+        raise SystemExit(
+            f"evaluate.py needs a checkout under src/models for {model_name!r}."
+        )
+    return model, root, resolve_hydra_experiment(root, experiment_name)
+
+
+def test_batches(root: Path, experiment: str, max_scenes: int | None):
+    """Yield (scene name, batch on GPU) for the checkout's test scenes."""
+    from hydra import compose, initialize_config_dir
+    from hydra.core.global_hydra import GlobalHydra
+
+    # load() put this checkout's `src` package on sys.path.
+    from src.config import load_typed_root_config
+    from src.dataset import get_dataset
+
+    if GlobalHydra.instance().is_initialized():
+        GlobalHydra.instance().clear()
+    with initialize_config_dir(version_base=None, config_dir=str(root / "config")):
+        cfg_dict = compose(
+            "main",
+            overrides=[
+                f"+experiment={experiment}",
+                "mode=test",
+                "wandb.mode=disabled",
+                "dataset/view_sampler=evaluation",
+            ],
+        )
+    cfg = load_typed_root_config(cfg_dict)
+
+    # Dataset roots and evaluation index paths are relative to the checkout.
+    os.chdir(root)
+    for count, example in enumerate(get_dataset(cfg.dataset, "test", None)):
+        if max_scenes is not None and count >= max_scenes:
+            return
+        yield example["scene"], to_cuda(default_collate([example]))
+
+
+def to_cuda(value):
+    if torch.is_tensor(value):
+        return value.to("cuda", non_blocking=True)
+    if isinstance(value, dict):
+        return {key: to_cuda(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [to_cuda(item) for item in value]
+    return value
+
+
+def run_scene(model: nn.Module, batch: dict) -> dict:
+    """Encode and render one scene. Returns predictions, ground truth, timing, VRAM."""
+    batch = model.data_shim(batch)
+    context, target = batch["context"], batch["target"]
+    _, _, _, h, w = target["image"].shape
+    start, encoded, rendered = (torch.cuda.Event(enable_timing=True) for _ in range(3))
+
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
+    start.record()
+    gaussians = model.encoder(context, 0, deterministic=False)
+    encoded.record()
+    output = model.decoder.forward(
+        gaussians,
+        target["extrinsics"],
+        target["intrinsics"],
+        target["near"],
+        target["far"],
+        (h, w),
+    )
+    rendered.record()
+    torch.cuda.synchronize()
+
+    return {
+        "pred": output.color[0],
+        "gt": target["image"][0],
+        "encode_ms": start.elapsed_time(encoded),
+        "render_ms": encoded.elapsed_time(rendered),
+        "peak_bytes": torch.cuda.max_memory_allocated(),
+    }
+
+
+@torch.no_grad()
+def evaluate(model: nn.Module, batches, warmup: int) -> list[dict]:
+    from src.evaluation.metrics import compute_lpips, compute_psnr, get_lpips
+
+    # Load LPIPS up front and subtract its resident weights from every peak.
+    before = torch.cuda.memory_allocated()
+    get_lpips(torch.device("cuda"))
+    lpips_bytes = torch.cuda.memory_allocated() - before
+
+    results = []
+    for index, (scene, batch) in enumerate(batches):
+        if index == 0:
+            for _ in range(warmup):
+                run_scene(model, batch)
+        out = run_scene(model, batch)
+        results.append(
+            {
+                "scene": scene,
+                "psnr": compute_psnr(out["gt"], out["pred"]).mean().item(),
+                "lpips": compute_lpips(out["gt"], out["pred"]).mean().item(),
+                "encode_ms": out["encode_ms"],
+                "render_ms": out["render_ms"],
+                "peak_vram_mb": (out["peak_bytes"] - lpips_bytes) / 2**20,
+            }
+        )
+        print(
+            f"[{index + 1}] {scene}  psnr {results[-1]['psnr']:.2f}  "
+            f"lpips {results[-1]['lpips']:.3f}  encode {out['encode_ms']:.1f} ms  "
+            f"render {out['render_ms']:.1f} ms"
+        )
+    return results
+
+
+def summarize(per_scene: list[dict]) -> dict:
+    if not per_scene:
+        raise SystemExit("No test scenes were evaluated.")
+
+    def mean(key: str) -> float:
+        return sum(row[key] for row in per_scene) / len(per_scene)
+
+    return {
+        "psnr": mean("psnr"),
+        "lpips": mean("lpips"),
+        "encode_ms": mean("encode_ms"),
+        "render_ms": mean("render_ms"),
+        "peak_vram_mb": max(row["peak_vram_mb"] for row in per_scene),
+    }
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--weights", type=Path, required=True)
+    parser.add_argument("--config", type=Path, help="quantization YAML; omit for the base model")
+    parser.add_argument("--model", help="model name, for a base-model run")
+    parser.add_argument("--experiment", help="experiment name, for a base-model run")
+    parser.add_argument("--max-scenes", type=int)
+    parser.add_argument("--warmup", type=int, default=5)
+    parser.add_argument("--out", type=Path, help="write results to this JSON file")
+    args = parser.parse_args()
+
+    if args.config is not None and (args.model or args.experiment):
+        parser.error("--model and --experiment come from --config; pass one or the other")
+    if args.config is None and not (args.model and args.experiment):
+        parser.error("pass --config, or both --model and --experiment for the base model")
+
+    # The dataset is read from inside the checkout, so pin paths down first.
+    args.weights = args.weights.resolve()
+    if args.config is not None:
+        args.config = args.config.resolve()
+    if args.out is not None:
+        args.out = args.out.resolve()
+    return args
+
+
+def main() -> None:
+    args = parse_args()
+    torch.set_float32_matmul_precision("high")  # matches MVSplat's src/main.py
+
+    model, root, experiment = load(args)
+    per_scene = evaluate(model, test_batches(root, experiment, args.max_scenes), args.warmup)
+    result = {
+        "model": root.name,
+        "experiment": experiment,
+        "config": None if args.config is None else str(args.config),
+        "weights": str(args.weights),
+        "gpu": torch.cuda.get_device_name(),
+        "scenes": len(per_scene),
+        "summary": summarize(per_scene),
+        "per_scene": per_scene,
+    }
+
+    print(json.dumps(result["summary"], indent=2))
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2))
+        print(f"wrote {args.out}")
+
+
+if __name__ == "__main__":
+    main()
