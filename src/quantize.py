@@ -1,0 +1,94 @@
+"""Quantize a feed-forward 3DGS checkpoint from an experiment config.
+
+``quantize_model`` takes the experiment config (or a path to its YAML) and a
+path to pretrained weights. It loads the model named by ``model_name``,
+applies that config's torchao ``FqnToConfig``, and returns the quantized
+module. The same call works for any model the harness can build: a checkout
+of MVSplat, pixelSplat, DepthSplat, or another feed-forward model under
+``src/models/<model_name>``, or a loader registered with
+``harness.register_model``. Which modules are quantized comes only from the
+YAML.
+
+``quantize_`` runs in place; the returned object is the same module.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import torch
+from torch import nn
+from torchao.quantization import quantize_
+
+from config import ExperimentConfig, load_config
+from harness import ModelLoadError, load_model
+
+__all__ = ["QuantizeError", "quantize_model"]
+
+
+class QuantizeError(ValueError):
+    """The config or weights path cannot be quantized."""
+
+
+def quantize_model(
+    config: ExperimentConfig | str | Path,
+    weights: str | Path,
+    *,
+    device: str | torch.device | None = None,
+) -> nn.Module:
+    """Load ``weights`` and quantize the model described by ``config``.
+
+    ``config`` is an ``ExperimentConfig`` from ``config.load_config``, or a
+    path to an experiment YAML. ``config.model_name`` selects the architecture.
+    ``weights`` is a ``torch.save`` state dict or a Lightning checkpoint
+    (``state_dict`` or ``model`` key). A null quantization entry leaves that
+    module in full precision. Every other matched module uses that entry's
+    torchao config.
+
+    Args:
+        config: Experiment config object or path to its YAML file.
+        weights: Path to the pretrained checkpoint.
+        device: Device used while quantizing. When set, the returned model
+            lives on this device. When omitted, weights stay on CPU.
+
+    Returns:
+        The loaded module after ``quantize_``.
+    """
+    experiment = _resolve_config(config)
+    weights_path = Path(weights).expanduser()
+    if not weights_path.is_file():
+        raise QuantizeError(f"Weights file not found: {weights_path}")
+
+    try:
+        model = load_model(
+            experiment.model_name,
+            weights_path,
+            experiment.experiment_name,
+        )
+    except ModelLoadError as exc:
+        raise QuantizeError(str(exc)) from exc
+
+    return _quantize(model, experiment, device)
+
+
+def _resolve_config(config: ExperimentConfig | str | Path) -> ExperimentConfig:
+    if isinstance(config, ExperimentConfig):
+        return config
+    if isinstance(config, (str, Path)):
+        return load_config(config)
+    raise QuantizeError(
+        "config must be an ExperimentConfig or a path to an experiment YAML, "
+        f"got {type(config).__name__}"
+    )
+
+
+def _quantize(
+    model: nn.Module,
+    experiment: ExperimentConfig,
+    device: str | torch.device | None,
+) -> nn.Module:
+    model.eval()
+    if device is not None:
+        model.to(device)
+    quantize_(model, experiment.fqn_config(), filter_fn=None, device=device)
+    return model
