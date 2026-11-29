@@ -21,6 +21,7 @@ over the scene's target views, using the checkout's own metric functions.
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import os
 from pathlib import Path
@@ -95,17 +96,28 @@ def to_cuda(value):
     return value
 
 
-def run_scene(model: nn.Module, batch: dict) -> dict:
+def run_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> dict:
     """Encode and render one scene. Returns predictions, ground truth, timing, VRAM."""
     batch = model.data_shim(batch)
     context, target = batch["context"], batch["target"]
     _, _, _, h, w = target["image"].shape
     start, encoded, rendered = (torch.cuda.Event(enable_timing=True) for _ in range(3))
 
+    encoder_kwargs: dict = {"deterministic": False}
+    visualization_dump: dict | None = None
+    if export_splat:
+        if "visualization_dump" not in inspect.signature(model.encoder.forward).parameters:
+            raise SystemExit(
+                f"Cannot export splats: {type(model.encoder).__name__}.forward "
+                "does not accept visualization_dump."
+            )
+        visualization_dump = {}
+        encoder_kwargs["visualization_dump"] = visualization_dump
+
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     start.record()
-    gaussians = model.encoder(context, 0, deterministic=False)
+    gaussians = model.encoder(context, 0, **encoder_kwargs)
     encoded.record()
     output = model.decoder.forward(
         gaussians,
@@ -118,18 +130,46 @@ def run_scene(model: nn.Module, batch: dict) -> dict:
     rendered.record()
     torch.cuda.synchronize()
 
-    return {
+    result = {
         "pred": output.color[0],
         "gt": target["image"][0],
         "encode_ms": start.elapsed_time(encoded),
         "render_ms": encoded.elapsed_time(rendered),
         "peak_bytes": torch.cuda.max_memory_allocated(),
     }
+    if export_splat:
+        assert visualization_dump is not None
+        if "scales" not in visualization_dump or "rotations" not in visualization_dump:
+            raise SystemExit(
+                f"Cannot export splats: {type(model.encoder).__name__} did not "
+                "populate scales and rotations in visualization_dump."
+            )
+        result["splat"] = (
+            context["extrinsics"][0, 0],
+            gaussians.means[0],
+            visualization_dump["scales"][0],
+            visualization_dump["rotations"][0],
+            gaussians.harmonics[0],
+            gaussians.opacities[0],
+        )
+    return result
 
 
 @torch.no_grad()
-def evaluate(model: nn.Module, batches, warmup: int) -> list[dict]:
+def evaluate(
+    model: nn.Module,
+    batches,
+    warmup: int,
+    splat_dir: Path | None = None,
+) -> list[dict]:
     from src.evaluation.metrics import compute_lpips, compute_psnr, get_lpips
+
+    export_ply = None
+    if splat_dir is not None:
+        try:
+            from src.model.ply_export import export_ply
+        except ImportError as exc:
+            raise SystemExit(f"Cannot export splats: {exc}") from exc
 
     # Load LPIPS up front and subtract its resident weights from every peak.
     before = torch.cuda.memory_allocated()
@@ -141,7 +181,10 @@ def evaluate(model: nn.Module, batches, warmup: int) -> list[dict]:
         if index == 0:
             for _ in range(warmup):
                 run_scene(model, batch)
-        out = run_scene(model, batch)
+        out = run_scene(model, batch, export_splat=splat_dir is not None)
+        if splat_dir is not None and export_ply is not None:
+            ply_path = splat_dir / f"{scene}.ply"
+            export_ply(*out["splat"], ply_path)
         results.append(
             {
                 "scene": scene,
@@ -185,6 +228,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-scenes", type=int)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--out", type=Path, help="write results to this JSON file")
+    parser.add_argument(
+        "--splat-dir",
+        type=Path,
+        help="directory to write per-scene .ply splat files (<scene>.ply)",
+    )
     args = parser.parse_args()
 
     if args.config is not None and (args.model or args.experiment):
@@ -198,6 +246,8 @@ def parse_args() -> argparse.Namespace:
         args.config = args.config.resolve()
     if args.out is not None:
         args.out = args.out.resolve()
+    if args.splat_dir is not None:
+        args.splat_dir = args.splat_dir.resolve()
     return args
 
 
@@ -206,7 +256,12 @@ def main() -> None:
     torch.set_float32_matmul_precision("high")  # matches MVSplat's src/main.py
 
     model, root, experiment = load(args)
-    per_scene = evaluate(model, test_batches(root, experiment, args.max_scenes), args.warmup)
+    per_scene = evaluate(
+        model,
+        test_batches(root, experiment, args.max_scenes),
+        args.warmup,
+        splat_dir=args.splat_dir,
+    )
     result = {
         "model": root.name,
         "experiment": experiment,

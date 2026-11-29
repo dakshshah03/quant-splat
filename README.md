@@ -1,0 +1,171 @@
+# quant-splat
+
+Post-training quantization (PTQ) and evaluation harness for feed-forward 3D Gaussian Splatting (3DGS) models using [TorchAO](https://github.com/pytorch/ao).
+
+`quant-splat` lets you define mixed-precision quantization rules per module in YAML—keeping geometry-critical modules (e.g. cost volume, depth prediction, Gaussian parameter heads) in FP32 while quantizing selected layers (e.g. multi-view transformer projections)—and benchmark accuracy, latency, and peak VRAM against the FP32 baseline.
+
+## Repository Structure
+
+```text
+quant-splat/
+├── configs/
+│   └── mvsplat.yaml       # Example mixed-precision PTQ config for MVSplat (RE10K)
+├── src/
+│   ├── config.py          # YAML config loader -> torchao.quantization.FqnToConfig
+│   ├── quantize.py        # Programmatic entry point: quantize_model()
+│   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, encode/render ms, peak VRAM)
+│   ├── harness/           # Model discovery, Hydra composition, and checkpoint loading
+│   └── models/
+│       └── mvsplat/       # MVSplat checkout (uv workspace member)
+├── outputs/               # Saved evaluation JSON reports
+└── pyproject.toml         # uv workspace and PyTorch CUDA 13.2 dependency config
+```
+
+## Prerequisites
+
+- **Python**: 3.12+ (see `.python-version`)
+- **Package manager**: [uv](https://docs.astral.sh/uv/)
+- **Hardware**: NVIDIA GPU with CUDA support (`pyproject.toml` is configured for PyTorch CUDA 13.2 wheels)
+
+## Setup
+
+1. **Install dependencies** (creates `.venv` and builds `diff-gaussian-rasterization` for the MVSplat workspace member):
+
+   ```bash
+   uv sync
+   ```
+
+2. **Download pretrained weights and datasets** for MVSplat (see `src/models/mvsplat/README.md` for download links):
+
+   - Place checkpoints in `src/models/mvsplat/checkpoints/` (e.g., `src/models/mvsplat/checkpoints/re10k.ckpt`).
+   - Place datasets in `src/models/mvsplat/datasets/` (e.g., `src/models/mvsplat/datasets/re10k/`).
+
+## Running the Code
+
+Run commands from the repository root using `uv run python ...` (or `.venv/bin/python ...` / `uv run --no-sync python ...` if running offline after `uv sync`).
+
+### 1. Validate / Inspect a Quantization Config
+
+Verify that an experiment YAML parses cleanly and inspect its resolved module rules:
+
+```bash
+uv run python src/config.py configs/mvsplat.yaml
+```
+
+Omitting the path defaults to `configs/mvsplat.yaml`.
+
+### 2. Evaluate a Quantized Model
+
+Measure PSNR, LPIPS, encode latency, render latency, and peak VRAM on the test split using a quantization YAML (`model_name` and `experiment_name` are read from the config):
+
+```bash
+uv run python src/evaluate.py \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --config configs/mvsplat.yaml \
+  --out outputs/mvsplat_w8a8.json
+```
+
+### 3. Evaluate the FP32 Baseline
+
+Omit `--config` and pass `--model` and `--experiment` directly to benchmark the unquantized model on the exact same evaluation views:
+
+```bash
+uv run python src/evaluate.py \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --model mvsplat \
+  --experiment re10k \
+  --out outputs/mvsplat_fp32.json
+```
+
+### 4. Exporting `.ply` Splat Files
+
+Pass `--splat-dir` to export per-scene 3D Gaussian `.ply` files (`<scene>.ply`). This works for both quantized configs and baseline FP32 runs:
+
+```bash
+# Quantized model splats
+uv run python src/evaluate.py \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --config configs/mvsplat.yaml \
+  --splat-dir outputs/splats/mvsplat_w8a8
+
+# Baseline FP32 splats
+uv run python src/evaluate.py \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --model mvsplat \
+  --experiment re10k \
+  --splat-dir outputs/splats/mvsplat_fp32
+```
+
+### 5. Quick Smoke Test
+
+Use `--max-scenes` to run a fast check on a subset of scenes:
+
+```bash
+uv run python src/evaluate.py \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --config configs/mvsplat.yaml \
+  --max-scenes 1 \
+  --out outputs/mvsplat_w8a8_smoke.json
+```
+
+### `src/evaluate.py` CLI Options
+
+| Flag | Required | Default | Description |
+| --- | --- | --- | --- |
+| `--weights` | Yes | — | Path to a state dict or Lightning `.ckpt` file |
+| `--config` | Conditional | `None` | Path to a quantization YAML (mutually exclusive with `--model` / `--experiment`) |
+| `--model` | Conditional | `None` | Model name for a base FP32 run (requires `--experiment`) |
+| `--experiment` | Conditional | `None` | Hydra experiment name for a base FP32 run (requires `--model`) |
+| `--max-scenes` | No | All scenes | Maximum number of test scenes to evaluate |
+| `--warmup` | No | `5` | Number of warmup iterations on the first scene before timing |
+| `--out` | No | `None` | Path to write summary and per-scene metrics as JSON |
+| `--splat-dir` | No | `None` | Directory to write per-scene `.ply` splat files (`<scene>.ply`) |
+
+### 6. Programmatic Quantization API
+
+To load and quantize a checkpoint in Python:
+
+```python
+import sys
+sys.path.insert(0, "src")
+
+from quantize import quantize_model
+
+model = quantize_model(
+    config="configs/mvsplat.yaml",
+    weights="src/models/mvsplat/checkpoints/re10k.ckpt",
+    device="cuda",
+)
+```
+
+## Writing Quantization Configs
+
+Experiment configs live in `configs/` and require three fields:
+
+```yaml
+model_name: mvsplat
+experiment_name: mvsplat_re10k_mixed_backbone_w8a8
+
+quantization:
+  "re:encoder\\.depth_predictor\\..+": null
+  "re:encoder\\.gaussian_adapter(?:\\..+)?": null
+  "re:encoder\\.backbone\\.backbone\\..+": null
+  "re:encoder\\.backbone\\.transformer\\..*(?:q_proj|k_proj|v_proj|merge|mlp\\.[02])":
+    _type: Int8DynamicActivationInt8WeightConfig
+    _version: 2
+    _data: {}
+```
+
+- `model_name`: Matches a checkout under `src/models/<model_name>` or a loader registered with `harness.register_model`.
+- `experiment_name`: Resolved against Hydra configs in `src/models/<model_name>/config/experiment/*.yaml` (exact match, or longest matching stem contained in the name—e.g. `mvsplat_re10k_mixed_backbone_w8a8` resolves to `re10k`).
+- `quantization`: Ordered mapping passed to `torchao.quantization.FqnToConfig` (first match wins).
+  - Keys are exact module FQNs, `_default`, or Python regexes prefixed with `re:` (`re.fullmatch`).
+  - `null` leaves matched modules in full precision (FP32).
+  - Mapping values are decoded via `torchao.core.config.config_from_dict` (`_type`, optional `_version`, `_data`). Common TorchAO types:
+    - **W8A8**: `Int8DynamicActivationInt8WeightConfig` (`_data: {}`)
+    - **W4A16**: `Int4WeightOnlyConfig` (`_data: {group_size: 128}`)
+    - **W4A8**: `Int8DynamicActivationIntxWeightConfig` (`_data: {weight_dtype: {_type: torch.dtype, _data: int4}}`)
+
+## Adding Other Models
+
+The harness automatically discovers feed-forward 3DGS checkouts placed under `src/models/<model_name>` that follow the MVSplat / pixelSplat / DepthSplat Hydra layout (`config/main.yaml` and `src/model/model_wrapper.py`). For architectures with a different layout, register a custom loader via `harness.register_model(name, loader)`.
