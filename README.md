@@ -120,6 +120,7 @@ uv run python src/evaluate.py \
 | `--warmup` | No | `5` | Number of warmup iterations on the first scene before timing |
 | `--out` | No | `None` | Path to write summary and per-scene metrics as JSON |
 | `--splat-dir` | No | `None` | Directory to write per-scene `.ply` splat files (`<scene>.ply`) |
+| `--memory-breakdown` | No | off | Also report peak VRAM per encoder stage and the decoder (`memory_breakdown` in the JSON), from one extra untimed pass on the first scene |
 
 ### 6. Programmatic Quantization API
 
