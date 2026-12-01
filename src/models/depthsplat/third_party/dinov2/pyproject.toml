@@ -1,0 +1,32 @@
+# Minimal, pinned copy of the DINOv2 backbone code that DepthSplat builds its
+# monocular branch from. Upstream DepthSplat calls
+# torch.hub.load("facebookresearch/dinov2", ...), which downloads whatever is on
+# GitHub main at runtime and requires network access every time the model is
+# constructed. This package vendors only the modules that backbone needs
+# (dinov2.hub.backbones, dinov2.layers, dinov2.models) at a fixed commit.
+#
+# Source: https://github.com/facebookresearch/dinov2
+# Commit: 85a24602099d397264d5b30461ad7f3bfd726ca1 (2024-10-26)
+# License: Apache-2.0 (see LICENSE)
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dinov2"
+version = "0.0.1"
+description = "Vendored DINOv2 ViT backbones (facebookresearch/dinov2 @ 85a2460) for DepthSplat"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+# xformers is optional upstream; without it the layers fall back to plain
+# PyTorch attention, which is what runs on PyTorch 2.15 / CUDA 13.2.
+dependencies = [
+    "torch>=2.14.0",
+    "numpy",
+]
+
+[tool.setuptools.packages.find]
+include = ["dinov2*"]

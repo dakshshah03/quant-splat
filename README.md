@@ -9,6 +9,7 @@ Post-training quantization (PTQ) and evaluation harness for feed-forward 3D Gaus
 ```text
 quant-splat/
 ├── configs/
+│   ├── depthsplat.yaml    # Example mixed-precision PTQ config for DepthSplat (RE10K)
 │   └── mvsplat.yaml       # Example mixed-precision PTQ config for MVSplat (RE10K)
 ├── src/
 │   ├── config.py          # YAML config loader -> torchao.quantization.FqnToConfig
@@ -16,6 +17,7 @@ quant-splat/
 │   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, encode/render ms, peak VRAM)
 │   ├── harness/           # Model discovery, Hydra composition, and checkpoint loading
 │   └── models/
+│       ├── depthsplat/    # DepthSplat checkout (uv workspace member)
 │       └── mvsplat/       # MVSplat checkout (uv workspace member)
 ├── outputs/               # Saved evaluation JSON reports
 └── pyproject.toml         # uv workspace and PyTorch CUDA 13.2 dependency config
@@ -29,16 +31,20 @@ quant-splat/
 
 ## Setup
 
-1. **Install dependencies** (creates `.venv` and builds `diff-gaussian-rasterization` for the MVSplat workspace member):
+1. **Install dependencies** (creates `.venv`, installs workspace members including vendored `dinov2`, and builds `diff-gaussian-rasterization`):
 
    ```bash
    uv sync
    ```
 
-2. **Download pretrained weights and datasets** for MVSplat (see `src/models/mvsplat/README.md` for download links):
+2. **Download pretrained weights and datasets**:
 
-   - Place checkpoints in `src/models/mvsplat/checkpoints/` (e.g., `src/models/mvsplat/checkpoints/re10k.ckpt`).
-   - Place datasets in `src/models/mvsplat/datasets/` (e.g., `src/models/mvsplat/datasets/re10k/`).
+   - **MVSplat** (see `src/models/mvsplat/README.md` for download links):
+     - Place checkpoints in `src/models/mvsplat/checkpoints/` (e.g., `src/models/mvsplat/checkpoints/re10k.ckpt`).
+     - Place datasets in `src/models/mvsplat/datasets/` (e.g., `src/models/mvsplat/datasets/re10k/`).
+   - **DepthSplat** (see `src/models/depthsplat/MODEL_ZOO.md` and `src/models/depthsplat/DATASETS.md` for download links):
+     - Place checkpoints in `src/models/depthsplat/pretrained/` (e.g., `src/models/depthsplat/pretrained/depthsplat-gs-small-re10k-256x256-view2-cfeab6b1.pth`).
+     - Place or symlink datasets in `src/models/depthsplat/datasets/` (e.g., `src/models/depthsplat/datasets/re10k/`).
 
 ## Running the Code
 
@@ -59,10 +65,17 @@ Omitting the path defaults to `configs/mvsplat.yaml`.
 Measure PSNR, LPIPS, encode latency, render latency, and peak VRAM on the test split using a quantization YAML (`model_name` and `experiment_name` are read from the config):
 
 ```bash
+# MVSplat
 uv run python src/evaluate.py \
   --weights src/models/mvsplat/checkpoints/re10k.ckpt \
   --config configs/mvsplat.yaml \
   --out outputs/mvsplat_w8a8.json
+
+# DepthSplat
+uv run python src/evaluate.py \
+  --weights src/models/depthsplat/pretrained/depthsplat-gs-small-re10k-256x256-view2-cfeab6b1.pth \
+  --config configs/depthsplat.yaml \
+  --out outputs/depthsplat_w8a8.json
 ```
 
 ### 3. Evaluate the FP32 Baseline
@@ -70,11 +83,19 @@ uv run python src/evaluate.py \
 Omit `--config` and pass `--model` and `--experiment` directly to benchmark the unquantized model on the exact same evaluation views:
 
 ```bash
+# MVSplat
 uv run python src/evaluate.py \
   --weights src/models/mvsplat/checkpoints/re10k.ckpt \
   --model mvsplat \
   --experiment re10k \
   --out outputs/mvsplat_fp32.json
+
+# DepthSplat
+uv run python src/evaluate.py \
+  --weights src/models/depthsplat/pretrained/depthsplat-gs-small-re10k-256x256-view2-cfeab6b1.pth \
+  --model depthsplat \
+  --experiment re10k \
+  --out outputs/depthsplat_fp32.json
 ```
 
 ### 4. Exporting `.ply` Splat Files

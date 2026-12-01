@@ -121,8 +121,9 @@ def run_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> d
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     start.record()
-    gaussians = model.encoder(context, 0, **encoder_kwargs)
+    encoder_out = model.encoder(context, 0, **encoder_kwargs)
     encoded.record()
+    gaussians = encoder_out["gaussians"] if isinstance(encoder_out, dict) else encoder_out
     output = model.decoder.forward(
         gaussians,
         target["extrinsics"],
