@@ -1,0 +1,15 @@
+# @package _global_
+
+defaults:
+  - re10k
+
+wandb:
+  name: re10k_large
+  tags: [re10k, 256x256, large]
+
+model:
+  encoder:
+    num_scales: 2
+    upsample_factor: 2
+    lowest_feature_resolution: 4
+    monodepth_vit_type: vitl
