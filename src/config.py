@@ -1,36 +1,42 @@
 """Read an experiment YAML into a torchao quantization config.
 
-The ``quantization`` mapping is an ordered FQN table. Each value is either
-``null`` (leave the module in full precision) or a document that
-``torchao.core.config.config_from_dict`` accepts:
+The ``quantization`` mapping is a tree that mirrors the model's modules; see
+``quant_tree`` for the full syntax. Its leaves are ``null`` (full precision)
+or a document that ``torchao.core.config.config_from_dict`` accepts:
 
 .. code-block:: yaml
 
-   encoder.backbone.transformer.layers.0.self_attn.q_proj:
-     _type: Int8DynamicActivationInt8WeightConfig
-     _version: 2
-     _data: {}
+   quantization:
+     encoder:
+       backbone:
+         transformer:
+           _type: Int8DynamicActivationInt8WeightConfig
+           _version: 2
+           _data: {}
 
-Keys are exact module or parameter names, ``_default``, or a Python regex
-prefixed with ``re:`` (matched with ``re.fullmatch``). Order is precedence:
-torchao applies the first match. ``ExperimentConfig.fqn_config`` wraps the
-parsed table in ``torchao.quantization.FqnToConfig`` for ``quantize_``.
+A config applies to every ``nn.Linear`` under its node, and the most specific
+entry wins. ``ExperimentConfig.fqn_config(model)`` resolves the tree against a
+model into an exact-FQN ``torchao.quantization.FqnToConfig`` for ``quantize_``.
+
+    python src/config.py configs/mvsplat.yaml                 # parse and list entries
+    python src/config.py configs/mvsplat.yaml --weights CKPT  # also resolve against the model
 """
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import importlib
-import re
-import sys
-from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
+from torch import nn
 from torchao.core.config import ALLOWED_AO_MODULES, AOBaseConfig, config_from_dict
 from torchao.quantization import FqnToConfig
+
+from quant_tree import QuantTreeError, Resolution, Rule, parse_tree, resolve
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "configs" / "mvsplat.yaml"
@@ -46,11 +52,18 @@ class ConfigError(ValueError):
 class ExperimentConfig:
     model_name: str
     experiment_name: str
-    quantization: OrderedDict[str, AOBaseConfig | None]
+    quantization: tuple[Rule, ...]
 
-    def fqn_config(self) -> FqnToConfig:
-        """Build the ``FqnToConfig`` passed to ``quantize_(..., filter_fn=None)``."""
-        return FqnToConfig(OrderedDict(self.quantization))
+    def resolve(self, model: nn.Module) -> Resolution:
+        """Map each ``nn.Linear`` in ``model`` to the config of its most specific entry."""
+        try:
+            return resolve(self.quantization, model)
+        except QuantTreeError as exc:
+            raise ConfigError(f"{self.experiment_name}: {exc}") from exc
+
+    def fqn_config(self, model: nn.Module) -> FqnToConfig:
+        """Build the ``FqnToConfig`` passed to ``quantize_(model, ..., filter_fn=None)``."""
+        return self.resolve(model).fqn_config()
 
 
 def load_config(path: str | Path | None = None) -> ExperimentConfig:
@@ -83,43 +96,33 @@ def load_config(path: str | Path | None = None) -> ExperimentConfig:
     )
 
 
-def parse_quantization(raw: Any) -> OrderedDict[str, AOBaseConfig | None]:
-    """Turn a YAML quantization mapping into torchao configs.
+def parse_quantization(raw: Any) -> tuple[Rule, ...]:
+    """Turn a nested YAML quantization mapping into rules (see ``quant_tree``).
 
-    ``None`` values stay ``None`` so ``FqnToConfig`` skips those modules.
-    Mapping values are decoded with ``config_from_dict``.
+    Config documents are decoded with ``config_from_dict``; ``null`` stays
+    ``None``. Paths are checked against a model later, in ``resolve``.
     """
-    if raw is None:
-        return OrderedDict()
-    if not isinstance(raw, dict):
+    if raw is not None and not isinstance(raw, Mapping):
         raise ConfigError(
-            "quantization must be a mapping of module FQN to a torchao config or null"
+            "quantization must be a mapping that mirrors the model's modules"
         )
-
-    parsed: OrderedDict[str, AOBaseConfig | None] = OrderedDict()
-    for key, value in raw.items():
-        if not isinstance(key, str) or key == "":
+    if isinstance(raw, Mapping):
+        regex_keys = [key for key in raw if isinstance(key, str) and key.startswith("re:")]
+        if regex_keys or "_default" in raw:
             raise ConfigError(
-                f"Quantization key must be a non-empty string, got {key!r}"
+                "quantization uses the old flat format (re: keys / _default). Write it "
+                "as nested module names; see src/quant_tree.py."
             )
-        if key.startswith("re:"):
-            _compile_fqn_pattern(key)
-        parsed[key] = None if value is None else _parse_ao_config(key, value)
-    return parsed
+    try:
+        return parse_tree(raw, _parse_ao_config)
+    except QuantTreeError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _require_name(value: Any, field: str) -> str:
     if not isinstance(value, str) or value.strip() == "":
         raise ConfigError(f"{field} must be a non-empty string, got {value!r}")
     return value
-
-
-def _compile_fqn_pattern(key: str) -> None:
-    pattern = key.removeprefix("re:")
-    try:
-        re.compile(pattern)
-    except re.error as exc:
-        raise ConfigError(f"Invalid quantization regex {key!r}: {exc}") from exc
 
 
 def _parse_ao_config(fqn: str, value: Any) -> AOBaseConfig:
@@ -199,13 +202,37 @@ def _resolve_ao_class(type_name: str) -> type:
     )
 
 
+def _label(config: AOBaseConfig | None) -> str:
+    return "full precision" if config is None else type(config).__name__
+
+
 def main(argv: list[str] | None = None) -> None:
-    args = sys.argv[1:] if argv is None else argv
-    cfg = load_config(args[0] if args else None)
+    parser = argparse.ArgumentParser(description="Parse an experiment YAML and list its entries.")
+    parser.add_argument("config", nargs="?", type=Path, help="defaults to configs/mvsplat.yaml")
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        help="also build the model (on CPU), resolve the tree against it, and show "
+        "which nn.Linear modules each entry decides",
+    )
+    args = parser.parse_args(argv)
+    cfg = load_config(args.config)
     print(f"{cfg.model_name} / {cfg.experiment_name}")
-    for key, value in cfg.quantization.items():
-        label = "fp32" if value is None else type(value).__name__
-        print(f"  {key}: {label}")
+    width = max((len(rule.key) for rule in cfg.quantization), default=0)
+    for rule in cfg.quantization:
+        print(f"  {rule.key:{width}}  {_label(rule.config)}")
+    if args.weights is None:
+        return
+
+    from harness import load_model
+
+    model = load_model(cfg.model_name, args.weights, cfg.experiment_name)
+    resolution = cfg.resolve(model)
+    print("\nnn.Linear modules decided by each entry:")
+    for rule in cfg.quantization:
+        fqns = resolution.winners.get(rule.key, [])
+        print(f"  {rule.key:{width}}  {len(fqns):5d}  {_label(rule.config)}")
+    print(f"  {'(no entry: unchanged)':{width}}  {len(resolution.unassigned):5d}")
 
 
 if __name__ == "__main__":
