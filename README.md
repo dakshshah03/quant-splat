@@ -162,11 +162,12 @@ model = quantize_model(
 
 ## Writing Quantization Configs
 
-Experiment configs live in `configs/` and require three fields:
+Experiment configs live in `configs/` and require three fields (plus an optional fourth field for cost-volume quantization):
 
 ```yaml
 model_name: mvsplat
 experiment_name: mvsplat_re10k_mixed_backbone_w8a8
+cost_volume_quantization: null  # optional: null (fp32), fp16, bf16, or int8
 
 quantization:
   "re:encoder\\.depth_predictor\\..+": null
@@ -180,6 +181,7 @@ quantization:
 
 - `model_name`: Matches a checkout under `src/models/<model_name>` or a loader registered with `harness.register_model`.
 - `experiment_name`: Resolved against Hydra configs in `src/models/<model_name>/config/experiment/*.yaml` (exact match, or longest matching stem contained in the name—e.g. `mvsplat_re10k_mixed_backbone_w8a8` resolves to `re10k`).
+- `cost_volume_quantization` *(optional)*: Quantizes the cost-volume feature warping and correlation (computed chunked over depth candidates to avoid 5D FP32 intermediate spikes). Supported values: `null` (FP32), `fp16`, `bf16`, or `int8`.
 - `quantization`: Ordered mapping passed to `torchao.quantization.FqnToConfig` (first match wins).
   - Keys are exact module FQNs, `_default`, or Python regexes prefixed with `re:` (`re.fullmatch`).
   - `null` leaves matched modules in full precision (FP32).

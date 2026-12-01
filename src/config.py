@@ -35,7 +35,10 @@ from torchao.quantization import FqnToConfig
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "configs" / "mvsplat.yaml"
 
-_FIELDS = ("model_name", "experiment_name", "quantization")
+_REQUIRED_FIELDS = ("model_name", "experiment_name", "quantization")
+_OPTIONAL_FIELDS = ("cost_volume_quantization",)
+_FIELDS = _REQUIRED_FIELDS + _OPTIONAL_FIELDS
+_COST_VOLUME_MODES = ("fp16", "bf16", "int8")
 
 
 class ConfigError(ValueError):
@@ -47,6 +50,7 @@ class ExperimentConfig:
     model_name: str
     experiment_name: str
     quantization: OrderedDict[str, AOBaseConfig | None]
+    cost_volume_quantization: str | None = None
 
     def fqn_config(self) -> FqnToConfig:
         """Build the ``FqnToConfig`` passed to ``quantize_(..., filter_fn=None)``."""
@@ -72,7 +76,7 @@ def load_config(path: str | Path | None = None) -> ExperimentConfig:
         raise ConfigError(
             f"Unknown config fields {unknown} in {config_path}; expected {list(_FIELDS)}"
         )
-    missing = [name for name in _FIELDS if name not in raw]
+    missing = [name for name in _REQUIRED_FIELDS if name not in raw]
     if missing:
         raise ConfigError(f"Missing config fields {missing} in {config_path}")
 
@@ -80,7 +84,22 @@ def load_config(path: str | Path | None = None) -> ExperimentConfig:
         model_name=_require_name(raw["model_name"], "model_name"),
         experiment_name=_require_name(raw["experiment_name"], "experiment_name"),
         quantization=parse_quantization(raw["quantization"]),
+        cost_volume_quantization=parse_cost_volume_quantization(
+            raw.get("cost_volume_quantization")
+        ),
     )
+
+
+def parse_cost_volume_quantization(raw: Any) -> str | None:
+    """Validate optional ``cost_volume_quantization`` mode (fp16, bf16, int8, or null)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or raw.lower() not in _COST_VOLUME_MODES:
+        allowed = ", ".join(_COST_VOLUME_MODES)
+        raise ConfigError(
+            f"cost_volume_quantization must be one of ({allowed}) or null, got {raw!r}"
+        )
+    return raw.lower()
 
 
 def parse_quantization(raw: Any) -> OrderedDict[str, AOBaseConfig | None]:
@@ -203,6 +222,8 @@ def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     cfg = load_config(args[0] if args else None)
     print(f"{cfg.model_name} / {cfg.experiment_name}")
+    if cfg.cost_volume_quantization is not None:
+        print(f"  cost_volume_quantization: {cfg.cost_volume_quantization}")
     for key, value in cfg.quantization.items():
         label = "fp32" if value is None else type(value).__name__
         print(f"  {key}: {label}")

@@ -59,7 +59,7 @@ def warp_with_pose_depth_candidates(
     # sample features
     warped_feature = F.grid_sample(
         feature1,
-        grid.view(b, d * h, w, 2),
+        grid.to(feature1.dtype).view(b, d * h, w, 2),
         mode="bilinear",
         padding_mode=warp_padding_mode,
         align_corners=True,
@@ -123,6 +123,55 @@ def prepare_feat_proj_data_lists(
     return feat_lists, intr_curr, pose_curr_lists, depth_candi_curr
 
 
+def _quantized_cost_volume_correlation(
+    ref_features: torch.Tensor,
+    tgt_features: torch.Tensor,
+    intrinsics: torch.Tensor,
+    pose: torch.Tensor,
+    depths: torch.Tensor,
+    mode: str,
+    chunk_size: int = 16,
+) -> torch.Tensor:
+    """Compute cost-volume correlation in fp16, bf16, or dynamic int8, chunked over depth."""
+    b, c, h, w = tgt_features.shape
+    d = depths.shape[1]
+
+    if mode == "int8":
+        ref_scale = ref_features.abs().amax().clamp(min=1e-8) / 127.0
+        tgt_scale = tgt_features.abs().amax().clamp(min=1e-8) / 127.0
+        ref_q = rearrange((ref_features / ref_scale).round().clamp(-127, 127).to(torch.int8), "n c h w -> (n h w) 1 c").float()
+        tgt_w = (tgt_features / tgt_scale).round().clamp(-127, 127).to(torch.int8).to(torch.float16)
+        scale = (ref_scale * tgt_scale) / (c**0.5)
+    elif mode in ("fp16", "bf16"):
+        dtype = torch.float16 if mode == "fp16" else torch.bfloat16
+        ref_q = rearrange(ref_features.to(dtype), "n c h w -> (n h w) 1 c")
+        tgt_w = tgt_features.to(dtype)
+        scale = 1.0 / (c**0.5)
+    else:
+        raise ValueError(f"Unsupported cost_volume_quant mode: {mode!r}")
+
+    corr_chunks = []
+    for d0 in range(0, d, chunk_size):
+        d1 = min(d0 + chunk_size, d)
+        warped = warp_with_pose_depth_candidates(
+            tgt_w,
+            intrinsics,
+            pose,
+            depths[:, d0:d1],
+            warp_padding_mode="zeros",
+        )
+        if mode == "int8":
+            warped_int8 = warped.round().clamp(-127, 127).to(torch.int8)
+            k = rearrange(warped_int8, "n c dc h w -> (n h w) c dc").float()
+            chunk = torch.bmm(ref_q, k)
+        else:
+            k = rearrange(warped, "n c dc h w -> (n h w) c dc")
+            chunk = torch.bmm(ref_q, k).float()
+        corr_chunks.append(rearrange(chunk, "(n h w) 1 dc -> n dc h w", n=b, h=h, w=w))
+
+    return torch.cat(corr_chunks, dim=1) * scale
+
+
 class DepthPredictorMultiView(nn.Module):
     """IMPORTANT: this model is in (v b), NOT (b v), due to some historical issues.
     keep this in mind when performing any operation related to the view dim"""
@@ -157,6 +206,7 @@ class DepthPredictorMultiView(nn.Module):
         self.wo_cost_volume = wo_cost_volume
         # Table 3: w/o U-Net
         self.wo_cost_volume_refine = wo_cost_volume_refine
+        self.cost_volume_quant = None
 
         # Cost volume refinement: 2D U-Net
         input_channels = feature_channels if wo_cost_volume else (num_depth_candidates + feature_channels)
@@ -296,20 +346,31 @@ class DepthPredictorMultiView(nn.Module):
         else:
             raw_correlation_in_lists = []
             for feat10, pose_curr in zip(feat_comb_lists[1:], pose_curr_lists):
-                # sample feat01 from feat10 via camera projection
-                feat01_warped = warp_with_pose_depth_candidates(
-                    feat10,
-                    intr_curr,
-                    pose_curr,
-                    1.0 / disp_candi_curr.repeat([1, 1, *feat10.shape[-2:]]),
-                    warp_padding_mode="zeros",
-                )  # [B, C, D, H, W]
-                # calculate similarity
-                raw_correlation_in = (feat01.unsqueeze(2) * feat01_warped).sum(
-                    1
-                ) / (
-                    c**0.5
-                )  # [vB, D, H, W]
+                depths_curr = 1.0 / disp_candi_curr.repeat([1, 1, *feat10.shape[-2:]])
+                if self.cost_volume_quant is not None:
+                    raw_correlation_in = _quantized_cost_volume_correlation(
+                        feat01,
+                        feat10,
+                        intr_curr,
+                        pose_curr,
+                        depths_curr,
+                        mode=self.cost_volume_quant,
+                    )
+                else:
+                    # sample feat01 from feat10 via camera projection
+                    feat01_warped = warp_with_pose_depth_candidates(
+                        feat10,
+                        intr_curr,
+                        pose_curr,
+                        depths_curr,
+                        warp_padding_mode="zeros",
+                    )  # [B, C, D, H, W]
+                    # calculate similarity
+                    raw_correlation_in = (feat01.unsqueeze(2) * feat01_warped).sum(
+                        1
+                    ) / (
+                        c**0.5
+                    )  # [vB, D, H, W]
                 raw_correlation_in_lists.append(raw_correlation_in)
             # average all cost volumes
             raw_correlation_in = torch.mean(
