@@ -40,14 +40,31 @@ from harness.feedforward import resolve_hydra_experiment
 from quantize import quantize_model
 
 
+# Models that load and quantize but whose forward pass this script does not drive.
+_UNSUPPORTED = {
+    "anysplat": (
+        "AnySplat is pose-free: its encoder takes images and predicts the context "
+        "poses, and target poses must be predicted with the context views and "
+        "scale-aligned before rendering (see src/models/anysplat/src/eval_nvs.py). "
+        "run_scene() assumes an encoder that takes posed context views."
+    ),
+}
+
+
 def load(args: argparse.Namespace) -> tuple[nn.Module, Path, str]:
     """Return (model on GPU in eval mode, checkout root, Hydra experiment)."""
     if args.config is not None:
         experiment = load_config(args.config)
         model_name, experiment_name = experiment.model_name, experiment.experiment_name
-        model = quantize_model(experiment, args.weights, device="cuda")
     else:
         model_name, experiment_name = args.model, args.experiment
+    reason = _UNSUPPORTED.get(model_name.strip().lower())
+    if reason is not None:
+        raise SystemExit(f"evaluate.py does not support {model_name!r} yet. {reason}")
+
+    if args.config is not None:
+        model = quantize_model(experiment, args.weights, device="cuda")
+    else:
         model = load_model(model_name, args.weights, experiment_name).to("cuda")
     model.eval()
 

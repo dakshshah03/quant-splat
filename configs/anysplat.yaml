@@ -1,0 +1,37 @@
+# Mixed-precision PTQ for AnySplat (VGGT-1B backbone, pose-free).
+#
+# Same format as configs/mvsplat.yaml: an ordered map for
+# torchao.quantization.FqnToConfig, first match wins, "re:" keys are
+# re.fullmatch regexes, null keeps a module in its released precision.
+#
+# Module names are those of the AnySplat module that harness/anysplat.py
+# returns (encoder.aggregator..., encoder.camera_head..., ...). See
+# docs/anysplat_quantization.md for why each group is treated this way.
+#
+#   encoder.aggregator            909M params, bf16. 72 ViT-L blocks: DINOv2
+#                                 patch_embed.blocks, frame_blocks, global_blocks.
+#                                 W8A8 here; Int8WeightOnlyConfig saves the same
+#                                 memory with less accuracy risk, and
+#                                 Int4WeightOnlyConfig (_data: {group_size: 128})
+#                                 saves another 0.4 GiB.
+#   encoder.camera_head           216M params, fp32, but it only ever sees V
+#                                 camera tokens: pure weight memory, no
+#                                 activation volume. Weight-only int8.
+#   encoder.depth_head            Conv2d DPT heads, fp32. Geometry (depth ->
+#   encoder.gaussian_param_head   Gaussian means) and Gaussian parameters. Kept.
+#                                 TorchAO's Linear configs do not apply to Conv2d.
+
+model_name: anysplat
+experiment_name: anysplat_dl3dv_mixed_w8a8
+
+quantization:
+  "re:encoder\\.(?:depth_head|gaussian_param_head)(?:\\..+)?": null
+  "re:encoder\\.aggregator\\.(?:patch_embed\\.blocks|frame_blocks|global_blocks)\\.\\d+\\.(?:attn\\.(?:qkv|proj)|mlp\\.fc[12])":
+    _type: Int8DynamicActivationInt8WeightConfig
+    _version: 2
+    _data: {}
+  # Trunk and adaLN modulation hold 214M of the head's 216M params. The pose
+  # embedding (9 -> 2048) and the pose output MLP stay fp32.
+  "re:encoder\\.camera_head\\.(?:trunk\\.\\d+\\.(?:attn\\.(?:qkv|proj)|mlp\\.fc[12])|poseLN_modulation\\.1)":
+    _type: Int8WeightOnlyConfig
+    _data: {}

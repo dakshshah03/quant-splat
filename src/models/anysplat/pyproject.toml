@@ -1,0 +1,54 @@
+[project]
+name = "anysplat"
+version = "0.1.0"
+description = "AnySplat: feed-forward 3D Gaussian splatting from unconstrained views"
+readme = "README.md"
+requires-python = ">=3.12"
+# Inference / evaluation dependencies only. Versions are left open so the uv
+# workspace resolves them together with the MVSplat member's pins.
+# Not included (training- or demo-only): xformers, torch_scatter (replaced by
+# native torch ops in src/model/encoder/anysplat.py), pytorch3d, open3d,
+# gradio, viser, nerfview, pycolmap.
+dependencies = [
+    "torch>=2.14.0",
+    "torchvision>=0.24.0",
+    "numpy",
+    "einops",
+    "jaxtyping",
+    "beartype",
+    "huggingface-hub",
+    "safetensors",
+    "hydra-core",
+    "omegaconf",
+    "dacite",
+    "gsplat>=1.4",
+    "scipy",
+    "opencv-python>=4.13.0.90,<5",
+    "pillow",
+    "matplotlib",
+    "colorspacious",
+    "e3nn",
+    "lightning>=2.6",
+    "tqdm",
+    "lpips",
+    "scikit-image",
+    "sk-video",
+    "plyfile",
+    "imageio",
+    "moviepy==1.0.3",
+    "tabulate",
+    "wandb",
+]
+
+# Application checkout: `python -m src.main` from this directory. Not an installable distribution.
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu132" }
+torchvision = { index = "pytorch-cu132" }
