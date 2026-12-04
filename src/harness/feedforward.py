@@ -87,8 +87,15 @@ def resolve_hydra_experiment(root: Path, experiment_name: str) -> str:
     return specific[0]
 
 
-def compose_experiment(root: Path, experiment: str) -> DictConfig:
-    """Compose ``config/main.yaml`` with ``+experiment=<experiment>``."""
+def compose_experiment(
+    root: Path,
+    experiment: str,
+    overrides: tuple[str, ...] = (),
+) -> DictConfig:
+    """Compose ``config/main.yaml`` with ``+experiment=<experiment>``.
+
+    ``overrides`` are extra Hydra overrides applied after the defaults below.
+    """
     from hydra import compose, initialize_config_dir
     from hydra.core.global_hydra import GlobalHydra
 
@@ -103,6 +110,7 @@ def compose_experiment(root: Path, experiment: str) -> DictConfig:
                     f"+experiment={experiment}",
                     "mode=test",
                     "wandb.mode=disabled",
+                    *overrides,
                 ],
             )
             # Keep a plain config after Hydra clears its global state.
@@ -172,17 +180,27 @@ def build_model_wrapper(root: Path, cfg_dict: DictConfig) -> nn.Module:
         ) from exc
 
 
-def load_checkpoint(model: nn.Module, weights: Path) -> nn.Module:
-    """Load a state dict or Lightning checkpoint into ``model``.
+def load_checkpoint(
+    model: nn.Module,
+    weights: Path,
+    strip_prefixes: tuple[str, ...] = ("module.",),
+) -> nn.Module:
+    """Load a state dict, Lightning checkpoint, or ``.safetensors`` file into ``model``.
 
-    A leading ``module.`` on checkpoint keys is ignored. Every key in
-    ``model.state_dict()`` must be present with the same shape, and the
-    checkpoint must not contain tensors the model does not have.
+    Each prefix in ``strip_prefixes`` is removed from the start of checkpoint
+    keys, in order. Every key in ``model.state_dict()`` must be present with the
+    same shape, and the checkpoint must not contain tensors the model does not
+    have.
     """
     if not weights.is_file():
         raise ModelLoadError(f"Weights file not found: {weights}")
     try:
-        checkpoint = torch.load(weights, map_location="cpu", weights_only=False)
+        if weights.suffix == ".safetensors":
+            from safetensors.torch import load_file
+
+            checkpoint = load_file(weights, device="cpu")
+        else:
+            checkpoint = torch.load(weights, map_location="cpu", weights_only=False)
     except (OSError, RuntimeError, pickle.UnpicklingError) as exc:
         raise ModelLoadError(f"Could not read weights from {weights}: {exc}") from exc
 
@@ -195,7 +213,9 @@ def load_checkpoint(model: nn.Module, weights: Path) -> nn.Module:
             raise ModelLoadError(
                 f"Checkpoint key {key!r} in {weights} is not a string"
             )
-        name = key.removeprefix("module.")
+        name = key
+        for prefix in strip_prefixes:
+            name = name.removeprefix(prefix)
         if name not in model_state:
             unexpected.append(name)
             continue

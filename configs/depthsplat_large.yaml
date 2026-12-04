@@ -1,0 +1,38 @@
+# Mixed-precision PTQ for DepthSplat-Large (ViT-L/14, 2 scales) on RealEstate10K.
+#
+# quantization mirrors the model's module tree (see src/quant_tree.py).
+# Uses the `re10k_large` Hydra experiment config under
+# src/models/depthsplat/config/experiment/re10k_large.yaml.
+#
+# Geometry-critical modules stay FP32: cost volume UNet regressor, depth head,
+# DPT depth/feature upsamplers, feature pyramids, and Gaussian regressor / head /
+# adapter. The CNN backbone and DINOv2 patch embedding / norms stay FP32.
+# Both the multi-view transformer projections and all 24 DINOv2 ViT-L block
+# linear layers (attn.qkv, attn.proj, mlp.fc1, mlp.fc2) are W8A8.
+
+model_name: depthsplat
+experiment_name: depthsplat_re10k_large_mixed_backbone_w8a8
+# Optional cost-volume activation quantization: null (fp32), fp16, bf16, or int8.
+cost_volume_quantization: bf16
+
+quantization:
+  encoder:
+    feature_upsampler: null
+    gaussian_regressor: null
+    gaussian_head: null
+    gaussian_adapter: null
+    depth_predictor:
+      backbone: null
+      regressor: null
+      regressor_residual: null
+      depth_head: null
+      upsampler: null
+      mv_pyramid: null
+      mono_pyramid: null
+      transformer: &w8a8
+        _type: Int8DynamicActivationInt8WeightConfig
+        _version: 2
+        _data: {}
+      pretrained:
+        patch_embed: null
+        blocks: *w8a8

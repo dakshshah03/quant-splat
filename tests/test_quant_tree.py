@@ -14,8 +14,9 @@ from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from config import ConfigError, parse_quantization  # noqa: E402
+from config import ConfigError, ExperimentConfig, load_config, parse_cost_volume_quantization, parse_quantization  # noqa: E402
 from quant_tree import QuantTreeError, resolve  # noqa: E402
+from quantize import QuantizeError, _quantize  # noqa: E402
 
 
 
@@ -185,3 +186,39 @@ encoder:
         "encoder.blocks.0.mlp.2",
     ]
     assert len(resolution.unassigned) == 12 * 4 + 1 - 8
+
+
+def test_repo_configs_parse():
+    configs_dir = Path(__file__).resolve().parents[1] / "configs"
+    loaded = {path.name: load_config(path) for path in sorted(configs_dir.glob("*.yaml"))}
+    assert {"anysplat.yaml", "depthsplat.yaml", "depthsplat_large.yaml", "mvsplat.yaml"} <= set(loaded)
+    assert loaded["depthsplat.yaml"].cost_volume_quantization == "int8"
+    assert loaded["depthsplat_large.yaml"].cost_volume_quantization == "bf16"
+    assert loaded["mvsplat.yaml"].cost_volume_quantization is None
+    assert loaded["anysplat.yaml"].cost_volume_quantization is None
+
+
+def test_cost_volume_quantization_parsing():
+    assert parse_cost_volume_quantization(None) is None
+    assert parse_cost_volume_quantization("INT8") == "int8"
+    assert parse_cost_volume_quantization("bf16") == "bf16"
+    with pytest.raises(ConfigError, match="cost_volume_quantization"):
+        parse_cost_volume_quantization("fp8")
+
+
+def test_quantize_applies_nested_config_and_cost_volume():
+    model = Toy()
+    model.encoder.depth_predictor = nn.Module()
+    model.encoder.depth_predictor.cost_volume_quant = None
+    rules = parse_quantization(yaml.safe_load("""
+encoder:
+  blocks.0.attn: {_type: Int8DynamicActivationInt8WeightConfig, _version: 2, _data: {}}
+"""))
+    cfg = ExperimentConfig("mvsplat", "test_exp", rules, cost_volume_quantization="int8")
+    _quantize(model, cfg, device=None)
+    assert model.encoder.depth_predictor.cost_volume_quant == "int8"
+    assert type(model.encoder.blocks[0].attn["qkv"].weight) is not type(model.encoder.blocks[1].attn["qkv"].weight)
+
+    bad_model = Toy()
+    with pytest.raises(QuantizeError, match="cost_volume_quantization"):
+        _quantize(bad_model, cfg, device=None)

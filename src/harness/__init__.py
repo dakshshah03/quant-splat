@@ -111,6 +111,16 @@ def is_feedforward_checkout(root: Path) -> bool:
     ).is_file()
 
 
+def _load_anysplat(weights: Path, experiment_name: str) -> nn.Module:
+    from .anysplat import load_anysplat
+
+    return load_anysplat(weights, experiment_name)
+
+
+# AnySplat has the Hydra layout but not MVSplat's ModelWrapper signature.
+register_model("anysplat", _load_anysplat)
+
+
 def _missing_model_message(model_name: str) -> str:
     discovered = [path.name for path in iter_checkouts()]
     registered = sorted(_LOADERS)

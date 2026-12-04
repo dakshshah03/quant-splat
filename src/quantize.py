@@ -93,4 +93,11 @@ def _quantize(
     if device is not None:
         model.to(device)
     quantize_(model, experiment.fqn_config(model), filter_fn=None, device=device)
+    if experiment.cost_volume_quantization is not None:
+        depth_predictor = getattr(getattr(model, "encoder", None), "depth_predictor", None)
+        if depth_predictor is None or not hasattr(depth_predictor, "cost_volume_quant"):
+            raise QuantizeError(
+                f"Model {experiment.model_name!r} does not support cost_volume_quantization"
+            )
+        depth_predictor.cost_volume_quant = experiment.cost_volume_quantization
     return model

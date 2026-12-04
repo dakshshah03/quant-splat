@@ -14,10 +14,11 @@ dependencies = [
     "torchvision>=0.24.0",
     "mvsplat",
     "depthsplat",
+    "anysplat",
 ]
 
 [tool.uv.workspace]
-members = ["src/models/mvsplat", "src/models/depthsplat"]
+members = ["src/models/mvsplat", "src/models/depthsplat", "src/models/anysplat"]
 
 # The rasterizer's setup.py imports torch without declaring a build dependency.
 # Workspace settings are read from this file, not from the member.
@@ -39,3 +40,4 @@ torch = { index = "pytorch-cu132" }
 torchvision = { index = "pytorch-cu132" }
 mvsplat = { workspace = true }
 depthsplat = { workspace = true }
+anysplat = { workspace = true }

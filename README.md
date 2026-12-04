@@ -10,16 +10,23 @@ Post-training quantization (PTQ) and evaluation harness for feed-forward 3D Gaus
 quant-splat/
 ├── configs/
 │   ├── depthsplat.yaml    # Example mixed-precision PTQ config for DepthSplat (RE10K)
-│   └── mvsplat.yaml       # Example mixed-precision PTQ config for MVSplat (RE10K)
+│   ├── mvsplat.yaml       # Example mixed-precision PTQ config for MVSplat (RE10K)
+│   └── anysplat.yaml      # Mixed-precision PTQ config for AnySplat (VGGT backbone)
+├── docs/
+│   └── anysplat_quantization.md  # Static memory / FLOP analysis of AnySplat
+├── tools/
+│   └── anysplat_budget.py # Dependency-free VRAM / FLOP estimator behind that analysis
 ├── src/
 │   ├── config.py          # YAML config loader -> torchao.quantization.FqnToConfig
 │   ├── quant_tree.py      # Nested quantization tree: parsing and resolution against a model
 │   ├── quantize.py        # Programmatic entry point: quantize_model()
 │   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, encode/render ms, peak VRAM)
 │   ├── harness/           # Model discovery, Hydra composition, and checkpoint loading
+│   │   └── anysplat.py    # Registered loader for AnySplat
 │   └── models/
 │       ├── depthsplat/    # DepthSplat checkout (uv workspace member)
-│       └── mvsplat/       # MVSplat checkout (uv workspace member)
+│       ├── mvsplat/       # MVSplat checkout (uv workspace member)
+│       └── anysplat/      # AnySplat checkout (uv workspace member)
 ├── tests/                 # pytest suite for the quantization tree
 ├── outputs/               # Saved evaluation JSON reports
 └── pyproject.toml         # uv workspace and PyTorch CUDA 13.2 dependency config
@@ -47,6 +54,15 @@ quant-splat/
    - **DepthSplat** (see `src/models/depthsplat/MODEL_ZOO.md` and `src/models/depthsplat/DATASETS.md` for download links):
      - Place checkpoints in `src/models/depthsplat/pretrained/` (e.g., `src/models/depthsplat/pretrained/depthsplat-gs-small-re10k-256x256-view2-cfeab6b1.pth`).
      - Place or symlink datasets in `src/models/depthsplat/datasets/` (e.g., `src/models/depthsplat/datasets/re10k/`).
+
+3. **Download pretrained weights** for AnySplat (2.9 GB) from [lhjiang/anysplat](https://huggingface.co/lhjiang/anysplat):
+
+   ```bash
+   uv run hf download lhjiang/anysplat model.safetensors config.json \
+     --local-dir src/models/anysplat/checkpoints
+   ```
+
+   The loader builds the encoder without downloading facebook/VGGT-1B, since every VGGT tensor it keeps is in the AnySplat checkpoint.
 
 ## Running the Code
 
@@ -168,13 +184,28 @@ model = quantize_model(
 )
 ```
 
+### 7. AnySplat
+
+AnySplat loads and quantizes through the same API:
+
+```python
+model = quantize_model(
+    config="configs/anysplat.yaml",
+    weights="src/models/anysplat/checkpoints/model.safetensors",
+    device="cuda",
+)
+```
+
+`evaluate.py` does not drive AnySplat yet. AnySplat is pose-free: its encoder takes images and predicts the context poses, and target poses must be predicted with the context views and scale-aligned before rendering (see `src/models/anysplat/src/eval_nvs.py`). `docs/anysplat_quantization.md` covers where AnySplat's memory goes and which quantization choices pay off.
+
 ## Writing Quantization Configs
 
-Experiment configs live in `configs/` and require three fields:
+Experiment configs live in `configs/` and require three fields (plus an optional fourth field for cost-volume quantization):
 
 ```yaml
 model_name: mvsplat
 experiment_name: mvsplat_re10k_mixed_backbone_w8a8
+cost_volume_quantization: null  # optional: null (fp32), fp16, bf16, or int8
 
 quantization:
   encoder:
@@ -190,6 +221,7 @@ quantization:
 
 - `model_name`: Matches a checkout under `src/models/<model_name>` or a loader registered with `harness.register_model`.
 - `experiment_name`: Resolved against Hydra configs in `src/models/<model_name>/config/experiment/*.yaml` (exact match, or longest matching stem contained in the name—e.g. `mvsplat_re10k_mixed_backbone_w8a8` resolves to `re10k`).
+- `cost_volume_quantization` *(optional)*: Quantizes the cost-volume feature warping and correlation (computed chunked over depth candidates to avoid 5D FP32 intermediate spikes). Supported values: `null` (FP32), `fp16`, `bf16`, or `int8`.
 - `quantization`: A tree that mirrors the model's modules. Each nesting level is one level of `model.named_modules()`, so `encoder.backbone.transformer` is written `encoder: {backbone: {transformer: ...}}`. Full syntax is in `src/quant_tree.py`.
   - **Values.** A mapping with `_type` is a TorchAO config, decoded with `torchao.core.config.config_from_dict` (`_type`, optional `_version`, `_data`). It applies to **every `nn.Linear` in that subtree**. `null` keeps that subtree's Linears in full precision. Any other mapping lists child modules. Linears under no entry are unchanged.
   - **A node's own config plus overrides.** Use `_config`:
@@ -214,4 +246,10 @@ Run the tree's tests with `uv run --with pytest pytest tests`.
 
 ## Adding Other Models
 
-The harness automatically discovers feed-forward 3DGS checkouts placed under `src/models/<model_name>` that follow the MVSplat / pixelSplat / DepthSplat Hydra layout (`config/main.yaml` and `src/model/model_wrapper.py`). For architectures with a different layout, register a custom loader via `harness.register_model(name, loader)`.
+The harness automatically discovers feed-forward 3DGS checkouts placed under `src/models/<model_name>` that follow the MVSplat / pixelSplat / DepthSplat Hydra layout (`config/main.yaml` and `src/model/model_wrapper.py`). For architectures with a different layout, register a custom loader via `harness.register_model(name, loader)`; `src/harness/anysplat.py` is an example.
+
+Changes made to the vendored AnySplat code (upstream commit `5f5e208`):
+
+- `src/model/encoder/anysplat.py`: `torch_scatter.scatter_add` / `scatter_max` replaced with native `index_add_` / `scatter_reduce_` (no `torch_scatter` wheels for this torch / CUDA).
+- `src/model/encoder/heads/head_modules.py`: the `xformers` import is optional (its attention paths are unused by AnySplat).
+- Demo-only media (`examples/video/`, `assets/demo_gradio.gif`) is not vendored.

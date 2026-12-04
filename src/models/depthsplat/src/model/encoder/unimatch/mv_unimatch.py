@@ -213,6 +213,7 @@ class MultiViewUniMatch(nn.Module):
         )
 
         self.grid_sample_disable_cudnn = grid_sample_disable_cudnn
+        self.cost_volume_quant = None
 
     def normalize_images(self, images):
         """Normalize image to match the pretrained UniMatch model.
@@ -492,28 +493,39 @@ class MultiViewUniMatch(nn.Module):
                 1, tgt_features.size(1), 1, 1
             )  # [BV, V-1, 3, 3]
 
-            warped_tgt_features = warp_with_pose_depth_candidates(
-                rearrange(tgt_features, "b v ... -> (b v) ..."),
-                rearrange(intrinsics_input, "b v ... -> (b v) ..."),
-                rearrange(pose_curr, "b v ... -> (b v) ..."),
-                1.0 / depth_candidates_curr,  # convert inverse depth to depth
-                grid_sample_disable_cudnn=self.grid_sample_disable_cudnn,
-            )  # [BV*(V-1), C, D, H, W]
+            if self.cost_volume_quant is not None:
+                cost_volume = _quantized_cost_volume_correlation(
+                    ref_features,
+                    tgt_features,
+                    intrinsics_input,
+                    pose_curr,
+                    1.0 / depth_candidates_curr,
+                    mode=self.cost_volume_quant,
+                    grid_sample_disable_cudnn=self.grid_sample_disable_cudnn,
+                )
+            else:
+                warped_tgt_features = warp_with_pose_depth_candidates(
+                    rearrange(tgt_features, "b v ... -> (b v) ..."),
+                    rearrange(intrinsics_input, "b v ... -> (b v) ..."),
+                    rearrange(pose_curr, "b v ... -> (b v) ..."),
+                    1.0 / depth_candidates_curr,  # convert inverse depth to depth
+                    grid_sample_disable_cudnn=self.grid_sample_disable_cudnn,
+                )  # [BV*(V-1), C, D, H, W]
 
-            # ref: [BV, C, H, W]
-            # warped: [BV*(V-1), C, D, H, W] -> [BV, V-1, C, D, H, W]
-            warped_tgt_features = rearrange(
-                warped_tgt_features,
-                "(b v) ... -> b v ...",
-                b=b_new,
-                v=tgt_features.size(1),
-            )
-            # [BV, V-1, D, H, W] -> [BV, D, H, W]
-            # average cross other views
-            cost_volume = (
-                (ref_features.unsqueeze(-3).unsqueeze(1) * warped_tgt_features).sum(2)
-                / (c**0.5)
-            ).mean(1)
+                # ref: [BV, C, H, W]
+                # warped: [BV*(V-1), C, D, H, W] -> [BV, V-1, C, D, H, W]
+                warped_tgt_features = rearrange(
+                    warped_tgt_features,
+                    "(b v) ... -> b v ...",
+                    b=b_new,
+                    v=tgt_features.size(1),
+                )
+                # [BV, V-1, D, H, W] -> [BV, D, H, W]
+                # average cross other views
+                cost_volume = (
+                    (ref_features.unsqueeze(-3).unsqueeze(1) * warped_tgt_features).sum(2)
+                    / (c**0.5)
+                ).mean(1)
 
             # regressor
             features_cnn = features_list_cnn[scale_idx]  # [BV, C, H, W]
@@ -586,6 +598,62 @@ class MultiViewUniMatch(nn.Module):
         results_dict.update({"match_probs": match_probs})
 
         return results_dict
+
+
+def _quantized_cost_volume_correlation(
+    ref_features: torch.Tensor,
+    tgt_features: torch.Tensor,
+    intrinsics_input: torch.Tensor,
+    pose_curr: torch.Tensor,
+    depths: torch.Tensor,
+    mode: str,
+    grid_sample_disable_cudnn: bool = False,
+    chunk_size: int = 16,
+) -> torch.Tensor:
+    """Compute cost-volume correlation in fp16, bf16, or dynamic int8, chunked over depth."""
+    b_new, v_other, c, h, w = tgt_features.shape
+    d = depths.shape[1]
+    tgt_flat = rearrange(tgt_features, "b v ... -> (b v) ...")
+    intr_flat = rearrange(intrinsics_input, "b v ... -> (b v) ...")
+    pose_flat = rearrange(pose_curr, "b v ... -> (b v) ...")
+    ref_rep = ref_features.unsqueeze(1).expand(-1, v_other, -1, -1, -1)
+    ref_flat = rearrange(ref_rep, "b v c h w -> (b v) c h w")
+
+    if mode == "int8":
+        ref_scale = ref_flat.abs().amax().clamp(min=1e-8) / 127.0
+        tgt_scale = tgt_flat.abs().amax().clamp(min=1e-8) / 127.0
+        ref_q = rearrange((ref_flat / ref_scale).round().clamp(-127, 127).to(torch.int8), "n c h w -> (n h w) 1 c").float()
+        tgt_w = (tgt_flat / tgt_scale).round().clamp(-127, 127).to(torch.int8).to(torch.float16)
+        scale = (ref_scale * tgt_scale) / (c**0.5)
+    elif mode in ("fp16", "bf16"):
+        dtype = torch.float16 if mode == "fp16" else torch.bfloat16
+        ref_q = rearrange(ref_flat.to(dtype), "n c h w -> (n h w) 1 c")
+        tgt_w = tgt_flat.to(dtype)
+        scale = 1.0 / (c**0.5)
+    else:
+        raise ValueError(f"Unsupported cost_volume_quant mode: {mode!r}")
+
+    corr_chunks = []
+    for d0 in range(0, d, chunk_size):
+        d1 = min(d0 + chunk_size, d)
+        warped = warp_with_pose_depth_candidates(
+            tgt_w,
+            intr_flat,
+            pose_flat,
+            depths[:, d0:d1],
+            grid_sample_disable_cudnn=grid_sample_disable_cudnn,
+        )
+        if mode == "int8":
+            warped_int8 = warped.round().clamp(-127, 127).to(torch.int8)
+            k = rearrange(warped_int8, "n c dc h w -> (n h w) c dc").float()
+            chunk = torch.bmm(ref_q, k)
+        else:
+            k = rearrange(warped, "n c dc h w -> (n h w) c dc")
+            chunk = torch.bmm(ref_q, k).float()
+        corr_chunks.append(rearrange(chunk, "(n h w) 1 dc -> n dc h w", n=b_new * v_other, h=h, w=w))
+
+    corr = torch.cat(corr_chunks, dim=1) * scale
+    return rearrange(corr, "(b v) d h w -> b v d h w", b=b_new, v=v_other).mean(1)
 
 
 def set_num_views(module, num_views):
