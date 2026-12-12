@@ -27,14 +27,14 @@ quant-splat/
 │       ├── mvsplat/       # MVSplat checkout (uv workspace member)
 │       └── anysplat/      # AnySplat checkout (uv workspace member)
 ├── outputs/               # Saved evaluation JSON reports
-└── pyproject.toml         # uv workspace and PyTorch CUDA 13.2 dependency config
+└── pyproject.toml         # uv workspace and PyTorch CUDA 13.4 dependency config
 ```
 
 ## Prerequisites
 
 - **Python**: 3.12+ (see `.python-version`)
 - **Package manager**: [uv](https://docs.astral.sh/uv/)
-- **Hardware**: NVIDIA GPU with CUDA support (`pyproject.toml` is configured for PyTorch CUDA 13.2 wheels)
+- **Hardware**: NVIDIA GPU with CUDA support (`pyproject.toml` is configured for PyTorch CUDA 13.4 wheels)
 
 ## Setup
 
