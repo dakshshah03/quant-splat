@@ -40,10 +40,12 @@ def quantize_model(
 
     ``config`` is an ``ExperimentConfig`` from ``config.load_config``, or a
     path to an experiment YAML. ``config.model_name`` selects the architecture.
+    The quantization tree is resolved against the loaded model; a path that
+    names no module raises ``config.ConfigError``.
     ``weights`` is a ``torch.save`` state dict or a Lightning checkpoint
-    (``state_dict`` or ``model`` key). A null quantization entry leaves that
-    module in full precision. Every other matched module uses that entry's
-    torchao config.
+    (``state_dict`` or ``model`` key). Each ``nn.Linear`` takes the config of
+    the most specific quantization entry above it; a null entry leaves it in
+    full precision, and Linears under no entry are unchanged.
 
     Args:
         config: Experiment config object or path to its YAML file.
@@ -90,7 +92,7 @@ def _quantize(
     model.eval()
     if device is not None:
         model.to(device)
-    quantize_(model, experiment.fqn_config(), filter_fn=None, device=device)
+    quantize_(model, experiment.fqn_config(model), filter_fn=None, device=device)
     if experiment.cost_volume_quantization is not None:
         depth_predictor = getattr(getattr(model, "encoder", None), "depth_predictor", None)
         if depth_predictor is None or not hasattr(depth_predictor, "cost_volume_quant"):

@@ -1,17 +1,18 @@
 # Mixed-precision PTQ for MVSplat on RealEstate10K.
 #
-# quantization is an ordered map consumed by torchao.quantization.FqnToConfig.
-# The first matching key wins. A key is an exact module FQN or a Python regex
-# prefixed with "re:" (re.fullmatch, backslashes escaped for YAML).
-# A null value leaves that module in full precision. Any other value is a
-# torchao config_from_dict document: _type, _version, _data.
+# quantization mirrors the model's module tree: each nesting level is one
+# level of model.named_modules() (see src/quant_tree.py). A torchao config
+# (_type, _version, _data) applies to every nn.Linear under that node; null
+# keeps them in full precision; the most specific entry wins. Check what an
+# entry covers with:
+#   python src/config.py configs/mvsplat.yaml --weights <checkpoint>
 #
 # Geometry-critical modules stay FP32: cost volume, depth, and the
 # opacity / scale / rotation heads (to_gaussians, to_disparity). The CNN
-# backbone stays FP32. The multi-view transformer projections are W8A8.
+# backbone stays FP32. The multi-view transformer projections are W8A8
+# (q_proj, k_proj, v_proj, merge, mlp.0, mlp.2 are its only Linears).
 #
-# Uniform baselines use the same _data shape with a different _type on the
-# transformer entry:
+# Uniform baselines swap the transformer config's _type:
 #   Int8DynamicActivationInt8WeightConfig   W8A8
 #   Int4WeightOnlyConfig                    W4A16  (_data: {group_size: 128})
 #   Int8DynamicActivationIntxWeightConfig   W4A8
@@ -21,10 +22,12 @@ model_name: mvsplat
 experiment_name: mvsplat_re10k_mixed_backbone_w8a8
 
 quantization:
-  "re:encoder\\.depth_predictor\\..+": null
-  "re:encoder\\.gaussian_adapter(?:\\..+)?": null
-  "re:encoder\\.backbone\\.backbone\\..+": null
-  "re:encoder\\.backbone\\.transformer\\..*(?:q_proj|k_proj|v_proj|merge|mlp\\.[02])":
-    _type: Int8DynamicActivationInt8WeightConfig
-    _version: 2
-    _data: {}
+  encoder:
+    depth_predictor: null
+    gaussian_adapter: null
+    backbone:
+      backbone: null
+      transformer:
+        _type: Int8DynamicActivationInt8WeightConfig
+        _version: 2
+        _data: {}

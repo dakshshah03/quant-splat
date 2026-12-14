@@ -18,6 +18,7 @@ quant-splat/
 │   └── anysplat_budget.py # Dependency-free VRAM / FLOP estimator behind that analysis
 ├── src/
 │   ├── config.py          # YAML config loader -> torchao.quantization.FqnToConfig
+│   ├── quant_tree.py      # Nested quantization tree: parsing and resolution against a model
 │   ├── metrics.py         # Perceptual ColorVideoVDP JOD (JND) metric wrapper
 │   ├── quantize.py        # Programmatic entry point: quantize_model()
 │   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, JOD, encode/render ms, peak VRAM)
@@ -27,6 +28,7 @@ quant-splat/
 │       ├── depthsplat/    # DepthSplat checkout (uv workspace member)
 │       ├── mvsplat/       # MVSplat checkout (uv workspace member)
 │       └── anysplat/      # AnySplat checkout (uv workspace member)
+├── tests/                 # Unit tests (quantization tree, metrics)
 ├── outputs/               # Saved evaluation JSON reports
 └── pyproject.toml         # uv workspace and PyTorch CUDA 13.2 dependency config
 ```
@@ -88,10 +90,16 @@ Run commands from the repository root using `uv run python ...` (or `.venv/bin/p
 
 ### 1. Validate / Inspect a Quantization Config
 
-Verify that an experiment YAML parses cleanly and inspect its resolved module rules:
+Verify that an experiment YAML parses cleanly and list its entries:
 
 ```bash
 uv run python src/config.py configs/mvsplat.yaml
+```
+
+Add `--weights` to also build the model (on CPU), check every path against its modules, and show how many `nn.Linear` modules each entry decides:
+
+```bash
+uv run python src/config.py configs/mvsplat.yaml --weights src/models/mvsplat/checkpoints/re10k.ckpt
 ```
 
 Omitting the path defaults to `configs/mvsplat.yaml`.
@@ -254,25 +262,41 @@ experiment_name: mvsplat_re10k_mixed_backbone_w8a8
 cost_volume_quantization: null  # optional: null (fp32), fp16, bf16, or int8
 
 quantization:
-  "re:encoder\\.depth_predictor\\..+": null
-  "re:encoder\\.gaussian_adapter(?:\\..+)?": null
-  "re:encoder\\.backbone\\.backbone\\..+": null
-  "re:encoder\\.backbone\\.transformer\\..*(?:q_proj|k_proj|v_proj|merge|mlp\\.[02])":
-    _type: Int8DynamicActivationInt8WeightConfig
-    _version: 2
-    _data: {}
+  encoder:
+    depth_predictor: null
+    gaussian_adapter: null
+    backbone:
+      backbone: null
+      transformer:
+        _type: Int8DynamicActivationInt8WeightConfig
+        _version: 2
+        _data: {}
 ```
 
 - `model_name`: Matches a checkout under `src/models/<model_name>` or a loader registered with `harness.register_model`.
 - `experiment_name`: Resolved against Hydra configs in `src/models/<model_name>/config/experiment/*.yaml` (exact match, or longest matching stem contained in the name—e.g. `mvsplat_re10k_mixed_backbone_w8a8` resolves to `re10k`).
 - `cost_volume_quantization` *(optional)*: Quantizes the cost-volume feature warping and correlation (computed chunked over depth candidates to avoid 5D FP32 intermediate spikes). Supported values: `null` (FP32), `fp16`, `bf16`, or `int8`.
-- `quantization`: Ordered mapping passed to `torchao.quantization.FqnToConfig` (first match wins).
-  - Keys are exact module FQNs, `_default`, or Python regexes prefixed with `re:` (`re.fullmatch`).
-  - `null` leaves matched modules in full precision (FP32).
-  - Mapping values are decoded via `torchao.core.config.config_from_dict` (`_type`, optional `_version`, `_data`). Common TorchAO types:
+- `quantization`: A tree that mirrors the model's modules. Each nesting level is one level of `model.named_modules()`, so `encoder.backbone.transformer` is written `encoder: {backbone: {transformer: ...}}`. Full syntax is in `src/quant_tree.py`.
+  - **Values.** A mapping with `_type` is a TorchAO config, decoded with `torchao.core.config.config_from_dict` (`_type`, optional `_version`, `_data`). It applies to **every `nn.Linear` in that subtree**. `null` keeps that subtree's Linears in full precision. Any other mapping lists child modules. Linears under no entry are unchanged.
+  - **A node's own config plus overrides.** Use `_config`:
+
+    ```yaml
+    transformer:
+      _config: *w8a8
+      layers:
+        5: null          # every Linear in layers.5 stays full precision
+    ```
+
+  - **Key shortcuts.** A dotted key spans several levels (`pretrained.blocks: ...`). `"*"` matches any one module name. Ranges and lists (`"0-5"`, `"0,2,8-11"`) match numeric names such as `ModuleList` indices.
+  - **Precedence.** The most specific entry wins, regardless of order: deeper beats shallower, and at equal depth a name beats a range or list, which beats `"*"`. Equally specific entries that disagree are an error.
+  - **Checked against the model.** A path that names no module is an error that lists the valid children at that level. So is a TorchAO config that ends up applying to no `nn.Linear`. The tree resolves to exact module FQNs passed to `torchao.quantization.FqnToConfig`.
+  - **Reuse.** Share a config with YAML anchors: define it at first use (`transformer: &w8a8 {...}`), then refer to it (`blocks: *w8a8`).
+  - Common TorchAO types:
     - **W8A8**: `Int8DynamicActivationInt8WeightConfig` (`_data: {}`)
     - **W4A16**: `Int4WeightOnlyConfig` (`_data: {group_size: 128}`)
     - **W4A8**: `Int8DynamicActivationIntxWeightConfig` (`_data: {weight_dtype: {_type: torch.dtype, _data: int4}}`)
+
+Run the tests with `uv run --with pytest pytest tests`.
 
 ## Adding Other Models
 

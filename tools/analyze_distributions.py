@@ -1359,6 +1359,10 @@ def main() -> None:
             print(f"  wrote {verif_path}")
         else:
             print("[1/4] Loading quantized model (skipping scene-0 verification)...")
+            resolution = experiment_cfg.resolve(fp32_model)
+            quantized_fqns = {
+                fqn for fqn, cfg in resolution.assignments.items() if cfg is not None
+            }
             q_model = quantize_model(experiment_cfg, args.weights, device="cuda")
             q_model.eval()
 

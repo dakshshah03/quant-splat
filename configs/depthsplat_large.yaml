@@ -1,5 +1,6 @@
 # Mixed-precision PTQ for DepthSplat-Large (ViT-L/14, 2 scales) on RealEstate10K.
 #
+# quantization mirrors the model's module tree (see src/quant_tree.py).
 # Uses the `re10k_large` Hydra experiment config under
 # src/models/depthsplat/config/experiment/re10k_large.yaml.
 #
@@ -15,16 +16,23 @@ experiment_name: depthsplat_re10k_large_mixed_backbone_w8a8
 cost_volume_quantization: bf16
 
 quantization:
-  "re:encoder\\.depth_predictor\\.(?:regressor|regressor_residual|depth_head|upsampler|mv_pyramid|mono_pyramid)\\..+": null
-  "re:encoder\\.(?:feature_upsampler|gaussian_regressor|gaussian_head)\\..+": null
-  "re:encoder\\.gaussian_adapter(?:\\..+)?": null
-  "re:encoder\\.depth_predictor\\.backbone\\..+": null
-  "re:encoder\\.depth_predictor\\.pretrained\\.patch_embed(?:\\..+)?": null
-  "re:encoder\\.depth_predictor\\.pretrained\\.blocks\\..*(?:attn\\.(?:qkv|proj)|mlp\\.fc[12])":
-    _type: Int8DynamicActivationInt8WeightConfig
-    _version: 2
-    _data: {}
-  "re:encoder\\.depth_predictor\\.transformer\\..*(?:q_proj|k_proj|v_proj|merge|mlp\\.[02])":
-    _type: Int8DynamicActivationInt8WeightConfig
-    _version: 2
-    _data: {}
+  encoder:
+    feature_upsampler: null
+    gaussian_regressor: null
+    gaussian_head: null
+    gaussian_adapter: null
+    depth_predictor:
+      backbone: null
+      regressor: null
+      regressor_residual: null
+      depth_head: null
+      upsampler: null
+      mv_pyramid: null
+      mono_pyramid: null
+      transformer: &w8a8
+        _type: Int8DynamicActivationInt8WeightConfig
+        _version: 2
+        _data: {}
+      pretrained:
+        patch_embed: null
+        blocks: *w8a8

@@ -1,8 +1,8 @@
 # Mixed-precision PTQ for AnySplat (VGGT-1B backbone, pose-free).
 #
-# Same format as configs/mvsplat.yaml: an ordered map for
-# torchao.quantization.FqnToConfig, first match wins, "re:" keys are
-# re.fullmatch regexes, null keeps a module in its released precision.
+# quantization mirrors the model's module tree (see src/quant_tree.py):
+# a torchao config applies to every nn.Linear under that node, null keeps
+# them in their released precision, and the most specific entry wins.
 #
 # Module names are those of the AnySplat module that harness/anysplat.py
 # returns (encoder.aggregator..., encoder.camera_head..., ...). See
@@ -25,13 +25,24 @@ model_name: anysplat
 experiment_name: anysplat_dl3dv_mixed_w8a8
 
 quantization:
-  "re:encoder\\.(?:depth_head|gaussian_param_head)(?:\\..+)?": null
-  "re:encoder\\.aggregator\\.(?:patch_embed\\.blocks|frame_blocks|global_blocks)\\.\\d+\\.(?:attn\\.(?:qkv|proj)|mlp\\.fc[12])":
-    _type: Int8DynamicActivationInt8WeightConfig
-    _version: 2
-    _data: {}
-  # Trunk and adaLN modulation hold 214M of the head's 216M params. The pose
-  # embedding (9 -> 2048) and the pose output MLP stay fp32.
-  "re:encoder\\.camera_head\\.(?:trunk\\.\\d+\\.(?:attn\\.(?:qkv|proj)|mlp\\.fc[12])|poseLN_modulation\\.1)":
-    _type: Int8WeightOnlyConfig
-    _data: {}
+  encoder:
+    depth_head: null
+    gaussian_param_head: null
+    aggregator:
+      patch_embed:
+        patch_embed: null
+        blocks: &w8a8
+          _type: Int8DynamicActivationInt8WeightConfig
+          _version: 2
+          _data: {}
+      frame_blocks: *w8a8
+      global_blocks: *w8a8
+    camera_head:
+      # Trunk and adaLN modulation hold 214M of the head's 216M params. The pose
+      # embedding (9 -> 2048) and the pose output MLP stay fp32.
+      trunk: &cam_w8
+        _type: Int8WeightOnlyConfig
+        _data: {}
+      poseLN_modulation: *cam_w8
+      embed_pose: null
+      pose_branch: null

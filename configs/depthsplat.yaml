@@ -1,19 +1,19 @@
 # Mixed-precision PTQ for DepthSplat on RealEstate10K.
 #
-# quantization is an ordered map consumed by torchao.quantization.FqnToConfig.
-# The first matching key wins. A key is an exact module FQN or a Python regex
-# prefixed with "re:" (re.fullmatch, backslashes escaped for YAML).
-# A null value leaves that module in full precision. Any other value is a
-# torchao config_from_dict document: _type, _version, _data.
+# quantization mirrors the model's module tree: each nesting level is one
+# level of model.named_modules() (see src/quant_tree.py). A torchao config
+# (_type, _version, _data) applies to every nn.Linear under that node; null
+# keeps them in full precision; the most specific entry wins. Check what an
+# entry covers with:
+#   python src/config.py configs/depthsplat.yaml --weights <checkpoint>
 #
 # Geometry-critical modules stay FP32: cost volume UNet regressor, depth head,
 # DPT depth/feature upsamplers, and the Gaussian regressor / head / adapter.
-# The CNN backbone and DINOv2 patch embedding / norms stay FP32. Both the
-# multi-view transformer projections and the monocular DINOv2 ViT block linear
-# layers (attn.qkv, attn.proj, mlp.fc1, mlp.fc2) are W8A8.
+# The CNN backbone and DINOv2 patch embedding stay FP32. The multi-view
+# transformer projections and the DINOv2 ViT block linears (attn.qkv,
+# attn.proj, mlp.fc1, mlp.fc2: the only Linears in those blocks) are W8A8.
 #
-# Uniform baselines use the same _data shape with a different _type on the
-# transformer / pretrained entries:
+# Uniform baselines swap the &w8a8 config's _type:
 #   Int8DynamicActivationInt8WeightConfig   W8A8
 #   Int4WeightOnlyConfig                    W4A16  (_data: {group_size: 128})
 #   Int8DynamicActivationIntxWeightConfig   W4A8
@@ -25,16 +25,21 @@ experiment_name: depthsplat_re10k_mixed_backbone_w8a8
 cost_volume_quantization: int8
 
 quantization:
-  "re:encoder\\.depth_predictor\\.(?:regressor|regressor_residual|depth_head|upsampler)\\..+": null
-  "re:encoder\\.(?:feature_upsampler|gaussian_regressor|gaussian_head)\\..+": null
-  "re:encoder\\.gaussian_adapter(?:\\..+)?": null
-  "re:encoder\\.depth_predictor\\.backbone\\..+": null
-  "re:encoder\\.depth_predictor\\.pretrained\\.patch_embed(?:\\..+)?": null
-  "re:encoder\\.depth_predictor\\.pretrained\\.blocks\\..*(?:attn\\.(?:qkv|proj)|mlp\\.fc[12])":
-    _type: Int8DynamicActivationInt8WeightConfig
-    _version: 2
-    _data: {}
-  "re:encoder\\.depth_predictor\\.transformer\\..*(?:q_proj|k_proj|v_proj|merge|mlp\\.[02])":
-    _type: Int8DynamicActivationInt8WeightConfig
-    _version: 2
-    _data: {}
+  encoder:
+    feature_upsampler: null
+    gaussian_regressor: null
+    gaussian_head: null
+    gaussian_adapter: null
+    depth_predictor:
+      backbone: null
+      regressor: null
+      regressor_residual: null
+      depth_head: null
+      upsampler: null
+      transformer: &w8a8
+        _type: Int8DynamicActivationInt8WeightConfig
+        _version: 2
+        _data: {}
+      pretrained:
+        patch_embed: null
+        blocks: *w8a8
