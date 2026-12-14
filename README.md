@@ -171,6 +171,9 @@ uv run python src/evaluate.py \
 | `--memory-breakdown` | No | off | Also report peak VRAM per encoder stage and the decoder (`memory_breakdown` in the JSON), from one extra untimed pass on the first scene |
 | `--cvvdp-display` | No | `standard_4k` | ColorVideoVDP display profile used for `jod` computation |
 | `--compare-fp32` | No | off | With `--config`, also run the FP32 baseline on the same scenes and report `quant_vs_fp32` JOD/PSNR/LPIPS and `delta_vs_gt` |
+| `--data-dir` | No | `src/models/anysplat/examples/vrnerf/riverview` | Image directory (or parent directory of scene folders) for pose-free AnySplat evaluation |
+| `--llffhold` | No | `4` | Hold out every Nth image as a target view for pose-free AnySplat evaluation |
+| `--max-views` | No | All views | Optional cap on total views loaded per scene (evenly subsampled) for AnySplat evaluation |
 
 ### 6. Programmatic Quantization API
 
@@ -201,7 +204,26 @@ model = quantize_model(
 )
 ```
 
-`evaluate.py` does not drive AnySplat yet. AnySplat is pose-free: its encoder takes images and predicts the context poses, and target poses must be predicted with the context views and scale-aligned before rendering (see `src/models/anysplat/src/eval_nvs.py`). `docs/anysplat_quantization.md` covers where AnySplat's memory goes and which quantization choices pay off.
+`evaluate.py` also drives AnySplat using its pose-free NVS evaluation flow (context encoding + joint context/target pose estimation + scale alignment before rendering with `gsplat`):
+
+```bash
+# Baseline AnySplat
+uv run python src/evaluate.py \
+  --weights src/models/anysplat/checkpoints/model.safetensors \
+  --model anysplat \
+  --experiment dl3dv \
+  --llffhold 4
+
+# Quantized AnySplat compared directly against the unquantized baseline
+uv run python src/evaluate.py \
+  --weights src/models/anysplat/checkpoints/model.safetensors \
+  --config configs/anysplat.yaml \
+  --compare-fp32 \
+  --llffhold 4 \
+  --out outputs/anysplat_w8a8_vs_fp32.json
+```
+
+`docs/anysplat_quantization.md` covers where AnySplat's memory goes and which quantization choices pay off.
 
 ## Writing Quantization Configs
 

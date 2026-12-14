@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import torch
+from torch import nn
 
 SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 import evaluate  # noqa: E402
+from harness.feedforward import load_checkpoint  # noqa: E402
 from metrics import DEFAULT_CVVDP_DISPLAY, compute_jod, compute_jod_loss  # noqa: E402
 
 
@@ -233,6 +237,119 @@ class EvaluateHelpersTests(unittest.TestCase):
         ):
             with self.assertRaises(SystemExit):
                 evaluate.parse_args()
+
+        with mock.patch.object(
+            sys,
+            "argv",
+            [
+                "evaluate.py",
+                "--weights",
+                "w.safetensors",
+                "--model",
+                "anysplat",
+                "--experiment",
+                "dl3dv",
+                "--data-dir",
+                "examples",
+                "--llffhold",
+                "3",
+                "--max-views",
+                "6",
+            ],
+        ):
+            args = evaluate.parse_args()
+        self.assertEqual(args.llffhold, 3)
+        self.assertEqual(args.max_views, 6)
+        self.assertEqual(args.data_dir, Path("examples").resolve())
+
+        for bad_flag in (["--llffhold", "1"], ["--max-views", "1"]):
+            with mock.patch.object(
+                sys,
+                "argv",
+                [
+                    "evaluate.py",
+                    "--weights",
+                    "w.safetensors",
+                    "--model",
+                    "anysplat",
+                    "--experiment",
+                    "dl3dv",
+                    *bad_flag,
+                ],
+            ):
+                with self.assertRaises(SystemExit):
+                    evaluate.parse_args()
+
+
+class AnySplatHarnessTests(unittest.TestCase):
+    def test_load_checkpoint_assign_preserves_dtypes_and_parameters(self) -> None:
+        model = nn.Sequential(nn.Linear(4, 4, bias=False), nn.Linear(4, 2, bias=False))
+        state = {
+            "0.weight": torch.randn(4, 4, dtype=torch.bfloat16),
+            "1.weight": torch.randn(2, 4, dtype=torch.float32),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt_path = Path(tmpdir) / "mixed.pt"
+            torch.save(state, ckpt_path)
+            load_checkpoint(model, ckpt_path, assign=True)
+
+        self.assertIsInstance(model[0].weight, nn.Parameter)
+        self.assertIsInstance(model[1].weight, nn.Parameter)
+        self.assertEqual(model[0].weight.dtype, torch.bfloat16)
+        self.assertEqual(model[1].weight.dtype, torch.float32)
+
+    def test_anysplat_batches_split_and_max_views(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            scene_dir = Path(tmpdir) / "scene_a"
+            scene_dir.mkdir()
+            for idx in range(10):
+                (scene_dir / f"frame_{idx:02d}.jpg").write_bytes(b"")
+
+            fake_image_mod = types.ModuleType("src.utils.image")
+            fake_image_mod.process_image = lambda _path: torch.zeros(3, 16, 16)
+            fake_utils_mod = types.ModuleType("src.utils")
+            fake_utils_mod.image = fake_image_mod
+            fake_src_mod = types.ModuleType("src")
+            fake_src_mod.utils = fake_utils_mod
+
+            target_device = _test_device()
+            orig_to = torch.Tensor.to
+
+            def _to_device(tensor, *args, **kwargs):
+                if args and args[0] == "cuda" and target_device.type != "cuda":
+                    return orig_to(tensor, target_device, *args[1:], **kwargs)
+                return orig_to(tensor, *args, **kwargs)
+
+            with (
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "src": fake_src_mod,
+                        "src.utils": fake_utils_mod,
+                        "src.utils.image": fake_image_mod,
+                    },
+                ),
+                mock.patch.object(torch.Tensor, "to", _to_device),
+            ):
+                batches = list(
+                    evaluate.anysplat_batches(
+                        Path(tmpdir),
+                        Path(tmpdir),
+                        llffhold=3,
+                        max_views=6,
+                        max_scenes=1,
+                    )
+                )
+
+            self.assertEqual(len(batches), 1)
+            scene_name, batch = batches[0]
+            self.assertEqual(scene_name, "scene_a")
+            # 6 views with llffhold=3 -> targets at indices 0, 3 (2 views), context = 4 views.
+            self.assertEqual(tuple(batch["context"]["image"].shape), (1, 4, 3, 16, 16))
+            self.assertEqual(tuple(batch["target"]["image"].shape), (1, 2, 3, 16, 16))
+            self.assertTrue(
+                torch.allclose(batch["context"]["image"], torch.full((1, 4, 3, 16, 16), 0.5, device=target_device))
+            )
 
 
 if __name__ == "__main__":

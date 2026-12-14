@@ -52,14 +52,7 @@ _CVVDP_WARMED: set[tuple[str, str]] = set()
 
 
 # Models that load and quantize but whose forward pass this script does not drive.
-_UNSUPPORTED = {
-    "anysplat": (
-        "AnySplat is pose-free: its encoder takes images and predicts the context "
-        "poses, and target poses must be predicted with the context views and "
-        "scale-aligned before rendering (see src/models/anysplat/src/eval_nvs.py). "
-        "run_scene() assumes an encoder that takes posed context views."
-    ),
-}
+_UNSUPPORTED: dict[str, str] = {}
 
 
 def load(args: argparse.Namespace) -> tuple[nn.Module, Path, str]:
@@ -128,8 +121,159 @@ def to_cuda(value):
     return value
 
 
+_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")
+
+
+def anysplat_batches(
+    root: Path,
+    data_dir: Path | None,
+    llffhold: int = 4,
+    max_views: int | None = None,
+    max_scenes: int | None = None,
+):
+    """Yield (scene name, batch on GPU) for pose-free AnySplat image folders."""
+    from src.utils.image import process_image
+
+    base_dir = (root / "examples" / "vrnerf" / "riverview") if data_dir is None else data_dir
+    if not base_dir.is_dir():
+        raise SystemExit(f"AnySplat data directory not found: {base_dir}")
+
+    def list_images(directory: Path) -> list[Path]:
+        return sorted(
+            path
+            for path in directory.iterdir()
+            if path.is_file() and path.suffix.lower() in _IMAGE_EXTENSIONS
+        )
+
+    direct_images = list_images(base_dir)
+    scenes: list[tuple[str, list[Path]]] = []
+    if direct_images:
+        scenes.append((base_dir.name, direct_images))
+    else:
+        for child in sorted(base_dir.iterdir()):
+            if child.is_dir():
+                child_images = list_images(child)
+                if child_images:
+                    scenes.append((child.name, child_images))
+
+    if not scenes:
+        raise SystemExit(f"No scene images found under {base_dir}")
+
+    for count, (scene_name, image_paths) in enumerate(scenes):
+        if max_scenes is not None and count >= max_scenes:
+            return
+        if max_views is not None and len(image_paths) > max_views:
+            # Evenly subsample across the sorted sequence.
+            indices = [
+                round(i * (len(image_paths) - 1) / (max_views - 1))
+                for i in range(max_views)
+            ]
+            image_paths = [image_paths[i] for i in indices]
+
+        n = len(image_paths)
+        tgt_indices = [i for i in range(n) if i % llffhold == 0]
+        ctx_indices = [i for i in range(n) if i % llffhold != 0]
+        if not ctx_indices or not tgt_indices:
+            raise SystemExit(
+                f"Scene {scene_name!r} has {n} images, which cannot be split with "
+                f"--llffhold {llffhold} into non-empty context and target views."
+            )
+
+        images = [(process_image(str(p)) + 1.0) * 0.5 for p in image_paths]
+        ctx_images = torch.stack([images[i] for i in ctx_indices], dim=0).unsqueeze(0).to("cuda")
+        tgt_images = torch.stack([images[i] for i in tgt_indices], dim=0).unsqueeze(0).to("cuda")
+        yield scene_name, {
+            "context": {"image": ctx_images},
+            "target": {"image": tgt_images},
+        }
+
+
+def run_anysplat_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> dict:
+    """Encode context views and render scale-aligned target views for AnySplat."""
+    from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
+
+    ctx_images = batch["context"]["image"]
+    tgt_images = batch["target"]["image"]
+    b, v_tgt, _, h, w = tgt_images.shape
+    device = ctx_images.device
+    start, encoded, rendered = (torch.cuda.Event(enable_timing=True) for _ in range(3))
+
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
+    start.record()
+    encoder_output = model.encoder(ctx_images, global_step=0, visualization_dump=None)
+    encoded.record()
+    gaussians = encoder_output.gaussians
+    pred_context_pose = encoder_output.pred_context_pose
+
+    num_context_view = ctx_images.shape[1]
+    vggt_input_image = torch.cat((ctx_images, tgt_images), dim=1)
+    with torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16):
+        aggregated_tokens_list, _ = model.encoder.aggregator(
+            vggt_input_image.to(torch.bfloat16),
+            intermediate_layer_idx=model.encoder.cfg.intermediate_layer_idx,
+        )
+    with torch.amp.autocast("cuda", enabled=False):
+        fp32_tokens = [token.float() for token in aggregated_tokens_list]
+        pred_all_pose_enc = model.encoder.camera_head(fp32_tokens)[-1]
+        pred_all_extrinsic, pred_all_intrinsic = pose_encoding_to_extri_intri(
+            pred_all_pose_enc, vggt_input_image.shape[-2:]
+        )
+
+    extrinsic_padding = (
+        torch.tensor([0, 0, 0, 1], device=device, dtype=pred_all_extrinsic.dtype)
+        .view(1, 1, 1, 4)
+        .repeat(b, vggt_input_image.shape[1], 1, 1)
+    )
+    pred_all_extrinsic = torch.cat([pred_all_extrinsic, extrinsic_padding], dim=2).inverse()
+    pred_all_intrinsic = pred_all_intrinsic.clone()
+    pred_all_intrinsic[:, :, 0] = pred_all_intrinsic[:, :, 0] / w
+    pred_all_intrinsic[:, :, 1] = pred_all_intrinsic[:, :, 1] / h
+    pred_all_context_extrinsic = pred_all_extrinsic[:, :num_context_view]
+    pred_all_target_extrinsic = pred_all_extrinsic[:, num_context_view:].clone()
+    pred_all_target_intrinsic = pred_all_intrinsic[:, num_context_view:]
+
+    scale_factor = (
+        pred_context_pose["extrinsic"][:, :, :3, 3].mean()
+        / pred_all_context_extrinsic[:, :, :3, 3].mean()
+    )
+    pred_all_target_extrinsic[..., :3, 3] = (
+        pred_all_target_extrinsic[..., :3, 3] * scale_factor
+    )
+
+    output = model.decoder.forward(
+        gaussians,
+        pred_all_target_extrinsic,
+        pred_all_target_intrinsic.float(),
+        torch.ones(b, v_tgt, device=device) * 0.01,
+        torch.ones(b, v_tgt, device=device) * 100.0,
+        (h, w),
+    )
+    rendered.record()
+    torch.cuda.synchronize()
+
+    result = {
+        "pred": output.color[0],
+        "gt": tgt_images[0],
+        "encode_ms": start.elapsed_time(encoded),
+        "render_ms": encoded.elapsed_time(rendered),
+        "peak_bytes": torch.cuda.max_memory_allocated(),
+    }
+    if export_splat:
+        result["splat"] = (
+            gaussians.means[0],
+            gaussians.scales[0],
+            gaussians.rotations[0],
+            gaussians.harmonics[0],
+            gaussians.opacities[0],
+        )
+    return result
+
+
 def run_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> dict:
     """Encode and render one scene. Returns predictions, ground truth, timing, VRAM."""
+    if not hasattr(model, "data_shim") and hasattr(model, "inference"):
+        return run_anysplat_scene(model, batch, export_splat=export_splat)
     batch = model.data_shim(batch)
     context, target = batch["context"], batch["target"]
     _, _, _, h, w = target["image"].shape
@@ -538,6 +682,22 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="also evaluate the unquantized FP32 baseline and compute quant-vs-FP32 JOD",
     )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        help="image directory (or directory of scene folders) for pose-free AnySplat evaluation",
+    )
+    parser.add_argument(
+        "--llffhold",
+        type=int,
+        default=4,
+        help="hold out every Nth view as target for pose-free AnySplat evaluation (default: 4)",
+    )
+    parser.add_argument(
+        "--max-views",
+        type=int,
+        help="optional cap on total views loaded per scene for AnySplat evaluation",
+    )
     args = parser.parse_args()
 
     if args.config is not None and (args.model or args.experiment):
@@ -546,6 +706,10 @@ def parse_args() -> argparse.Namespace:
         parser.error("pass --config, or both --model and --experiment for the base model")
     if args.compare_fp32 and args.config is None:
         parser.error("--compare-fp32 requires --config")
+    if args.llffhold < 2:
+        parser.error("--llffhold must be >= 2")
+    if args.max_views is not None and args.max_views < 2:
+        parser.error("--max-views must be >= 2")
 
     # The dataset is read from inside the checkout, so pin paths down first.
     args.weights = args.weights.resolve()
@@ -555,7 +719,21 @@ def parse_args() -> argparse.Namespace:
         args.out = args.out.resolve()
     if args.splat_dir is not None:
         args.splat_dir = args.splat_dir.resolve()
+    if args.data_dir is not None:
+        args.data_dir = args.data_dir.resolve()
     return args
+
+
+def _batches_for_run(args: argparse.Namespace, root: Path, experiment: str):
+    if root.name == "anysplat":
+        return anysplat_batches(
+            root,
+            args.data_dir,
+            llffhold=args.llffhold,
+            max_views=args.max_views,
+            max_scenes=args.max_scenes,
+        )
+    return test_batches(root, experiment, args.max_scenes)
 
 
 def main() -> None:
@@ -566,7 +744,7 @@ def main() -> None:
     model, root, experiment = load(args)
     per_scene, stage_memory = evaluate(
         model,
-        test_batches(root, experiment, args.max_scenes),
+        _batches_for_run(args, root, experiment),
         args.warmup,
         splat_dir=args.splat_dir,
         breakdown=args.memory_breakdown,
@@ -605,7 +783,7 @@ def main() -> None:
         )
         fp32_comparison = evaluate_fp32_comparison(
             fp32_model,
-            test_batches(root, experiment, args.max_scenes),
+            _batches_for_run(args, root, experiment),
             per_scene,
             quant_preds,
             args.warmup,

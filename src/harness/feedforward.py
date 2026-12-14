@@ -184,6 +184,8 @@ def load_checkpoint(
     model: nn.Module,
     weights: Path,
     strip_prefixes: tuple[str, ...] = ("module.",),
+    *,
+    assign: bool = False,
 ) -> nn.Module:
     """Load a state dict, Lightning checkpoint, or ``.safetensors`` file into ``model``.
 
@@ -233,7 +235,7 @@ def load_checkpoint(
             f"Missing {len(missing)} tensors ({_preview(missing)}). "
             f"Unexpected tensors: {len(unexpected)} ({_preview(unexpected)})."
         )
-    model.load_state_dict(incoming, strict=True)
+    model.load_state_dict(incoming, strict=True, assign=assign)
     return model
 
 
