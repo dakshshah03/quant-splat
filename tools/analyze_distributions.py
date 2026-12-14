@@ -234,19 +234,27 @@ class StreamingChannelStats:
 # ---------------------------------------------------------------------------
 
 
+def _weight_as_float(w: torch.Tensor) -> torch.Tensor:
+    """Return a detached FP32 tensor, dequantizing TorchAO tensors when needed."""
+    raw = w.data if isinstance(w, nn.Parameter) else w
+    if hasattr(raw, "dequantize"):
+        return raw.dequantize().detach().float()
+    return raw.detach().float()
+
+
 def analyze_weights(
     model: nn.Module,
     quantized_fqns: set[str],
     include_conv: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Measure per-layer and per-channel weight distributions on the FP32 model."""
+    """Measure per-layer and per-channel weight distributions (FP32 or dequantized)."""
     results: dict[str, dict[str, Any]] = {}
     target_types = (nn.Linear, nn.Conv2d) if include_conv else (nn.Linear,)
 
     for fqn, mod in model.named_modules():
         if not isinstance(mod, target_types):
             continue
-        w = mod.weight.detach().float()
+        w = _weight_as_float(mod.weight)
         # Reshape to [out_channels, in_features]
         w_2d = w.reshape(w.shape[0], -1)
         out_c, in_c = w_2d.shape
@@ -314,6 +322,35 @@ def analyze_weights(
     return results
 
 
+def compare_weights(
+    fp32_model: nn.Module,
+    q_model: nn.Module,
+    include_conv: bool = False,
+) -> dict[str, dict[str, float]]:
+    """Measure direct per-layer FP32 vs dequantized weight error."""
+    target_types = (nn.Linear, nn.Conv2d) if include_conv else (nn.Linear,)
+    q_modules = dict(q_model.named_modules())
+    diffs: dict[str, dict[str, float]] = {}
+
+    for fqn, mod in fp32_model.named_modules():
+        if not isinstance(mod, target_types):
+            continue
+        q_mod = q_modules.get(fqn)
+        if q_mod is None or not hasattr(q_mod, "weight"):
+            continue
+        w_fp = _weight_as_float(mod.weight)
+        w_q = _weight_as_float(q_mod.weight)
+        abs_diff = (w_fp - w_q).abs()
+        cos = F.cosine_similarity(w_fp.reshape(-1), w_q.reshape(-1), dim=0).item()
+        diffs[fqn] = {
+            "actual_sqnr_db": float(_sqnr_db(w_fp, w_q)),
+            "max_abs_diff": float(abs_diff.max().item()),
+            "mean_abs_diff": float(abs_diff.mean().item()),
+            "cosine_sim": float(cos),
+        }
+    return diffs
+
+
 # ---------------------------------------------------------------------------
 # Activation + Cost-Volume hooks
 # ---------------------------------------------------------------------------
@@ -347,6 +384,8 @@ class DistributionCollector:
         self.act_meta: dict[str, dict[str, Any]] = {}
         self.cv_stats: dict[str, StreamingChannelStats] = {}
         self.cv_softmax_diagnostics: dict[str, list[dict[str, float]]] = {}
+        self.capture_last_cv: bool = False
+        self.last_cv_tensors: dict[str, torch.Tensor] = {}
         self._handles: list[Any] = []
 
     def attach(self) -> None:
@@ -391,7 +430,10 @@ class DistributionCollector:
         c = tensor_nchw.shape[1]
         if key not in self.cv_stats:
             self.cv_stats[key] = StreamingChannelStats(num_channels=c)
-        x_2d = tensor_nchw.detach().float().permute(0, 2, 3, 1).reshape(-1, c)
+        t_fp = tensor_nchw.detach().float()
+        if self.capture_last_cv:
+            self.last_cv_tensors[key] = t_fp.cpu()
+        x_2d = t_fp.permute(0, 2, 3, 1).reshape(-1, c)
         self.cv_stats[key].update(x_2d)
 
     def _record_depth_logits_diagnostics(self, key: str, logits_ndhw: torch.Tensor) -> None:
@@ -512,6 +554,91 @@ class DistributionCollector:
         return act_out, cv_out
 
 
+class PairedCostVolumeComparator:
+    """Accumulates direct Before (FP32) vs After (Quantized) error stats on cost-volume tensors."""
+
+    def __init__(self) -> None:
+        self._calls: dict[str, int] = {}
+        self._sqnr_sum: dict[str, float] = {}
+        self._cos_sum: dict[str, float] = {}
+        self._max_abs: dict[str, float] = {}
+        self._mean_abs_sum: dict[str, float] = {}
+        self._ch_mse_sum: dict[str, np.ndarray] = {}
+        self._ch_count: dict[str, int] = {}
+        self._ch_max_abs: dict[str, np.ndarray] = {}
+        self._ch_diff_mean_sum: dict[str, np.ndarray] = {}
+        self._top1_agree_sum: dict[str, float] = {}
+        self._kl_sum: dict[str, float] = {}
+
+    def update(self, key: str, fp_nchw: torch.Tensor, q_nchw: torch.Tensor) -> None:
+        if fp_nchw.shape != q_nchw.shape:
+            return
+        fp = fp_nchw.detach().float()
+        q = q_nchw.detach().float()
+        diff = q - fp
+        abs_diff = diff.abs()
+
+        c = fp.shape[1]
+        diff_2d = diff.permute(0, 2, 3, 1).reshape(-1, c)
+        n = diff_2d.shape[0]
+        if key not in self._calls:
+            self._calls[key] = 0
+            self._sqnr_sum[key] = 0.0
+            self._cos_sum[key] = 0.0
+            self._max_abs[key] = 0.0
+            self._mean_abs_sum[key] = 0.0
+            self._ch_mse_sum[key] = np.zeros(c, dtype=np.float64)
+            self._ch_count[key] = 0
+            self._ch_max_abs[key] = np.zeros(c, dtype=np.float64)
+            self._ch_diff_mean_sum[key] = np.zeros(c, dtype=np.float64)
+
+        self._calls[key] += 1
+        self._sqnr_sum[key] += _sqnr_db(fp, q)
+        self._cos_sum[key] += F.cosine_similarity(
+            fp.reshape(-1), q.reshape(-1), dim=0
+        ).item()
+        self._max_abs[key] = max(self._max_abs[key], float(abs_diff.max().item()))
+        self._mean_abs_sum[key] += float(abs_diff.mean().item())
+        self._ch_mse_sum[key] += (diff_2d.double() ** 2).sum(dim=0).numpy()
+        self._ch_diff_mean_sum[key] += diff_2d.double().sum(dim=0).numpy()
+        self._ch_count[key] += n
+        self._ch_max_abs[key] = np.maximum(
+            self._ch_max_abs[key], diff_2d.abs().amax(dim=0).numpy()
+        )
+
+        # Depth-candidate softmax / argmax agreement for cost volumes & depth logits.
+        if "input" not in key:
+            p_fp = F.softmax(fp, dim=1)
+            p_q = F.softmax(q, dim=1)
+            top1 = (fp.argmax(dim=1) == q.argmax(dim=1)).float().mean().item()
+            kl = (
+                p_fp * (p_fp.clamp(min=1e-9).log() - p_q.clamp(min=1e-9).log())
+            ).sum(dim=1).mean().item()
+            self._top1_agree_sum[key] = self._top1_agree_sum.get(key, 0.0) + float(top1)
+            self._kl_sum[key] = self._kl_sum.get(key, 0.0) + float(kl)
+
+    def finalize(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for key, calls in self._calls.items():
+            cnt = max(self._ch_count[key], 1)
+            ch_rmse = np.sqrt(self._ch_mse_sum[key] / cnt)
+            ch_mean_shift = self._ch_diff_mean_sum[key] / cnt
+            entry: dict[str, Any] = {
+                "actual_sqnr_db": float(self._sqnr_sum[key] / calls),
+                "actual_cosine_sim": float(self._cos_sum[key] / calls),
+                "max_abs_diff": float(self._max_abs[key]),
+                "mean_abs_diff": float(self._mean_abs_sum[key] / calls),
+                "channel_rmse": ch_rmse.tolist(),
+                "channel_max_abs_diff": self._ch_max_abs[key].tolist(),
+                "channel_mean_shift": ch_mean_shift.tolist(),
+            }
+            if key in self._top1_agree_sum:
+                entry["actual_argmax_agreement"] = float(self._top1_agree_sum[key] / calls)
+                entry["actual_softmax_kl_div"] = float(self._kl_sum[key] / calls)
+            out[key] = entry
+        return out
+
+
 # ---------------------------------------------------------------------------
 # Quantization verification (confirms quantized tensors/paths run at inference)
 # ---------------------------------------------------------------------------
@@ -523,7 +650,7 @@ def verify_quantization(
     experiment: ExperimentConfig,
     weights_path: Path,
     sample_batch: dict,
-) -> tuple[dict[str, Any], set[str]]:
+) -> tuple[dict[str, Any], set[str], nn.Module]:
     """Quantize a second copy with quantize_model() and verify quantized inference."""
     q_model = quantize_model(experiment, weights_path, device="cuda")
     q_model.eval()
@@ -582,9 +709,6 @@ def verify_quantization(
         fp_out["pred"].float().reshape(-1), q_out["pred"].float().reshape(-1), dim=0
     ).item()
 
-    del q_model
-    torch.cuda.empty_cache()
-
     report = {
         "config_model_name": experiment.model_name,
         "config_experiment_name": experiment.experiment_name,
@@ -602,7 +726,7 @@ def verify_quantization(
         "quantized_modules": quantized_modules,
     }
     quantized_fqns = {m["fqn"] for m in quantized_modules}
-    return report, quantized_fqns
+    return report, quantized_fqns, q_model
 
 
 # ---------------------------------------------------------------------------
@@ -647,12 +771,15 @@ def plot_by_layer(
     out_path: Path,
     *,
     is_weight: bool,
+    q_stats: dict[str, dict[str, Any]] | None = None,
+    weight_diff: dict[str, dict[str, float]] | None = None,
 ) -> None:
     if not stats:
         return
     fqns = list(stats.keys())
     labels = [_short_label(f) for f in fqns]
     x = np.arange(len(fqns))
+    has_q = q_stats is not None and any(f in q_stats for f in fqns)
 
     mins = np.array([stats[f]["min"] for f in fqns])
     maxs = np.array([stats[f]["max"] for f in fqns])
@@ -667,45 +794,100 @@ def plot_by_layer(
     sqnr_g = np.array([stats[f][sqnr_g_key] for f in fqns])
     is_q = np.array([stats[f].get("quantized_by_config", False) for f in fqns])
 
+    if has_q:
+        q_mins = np.array([q_stats.get(f, stats[f])["min"] for f in fqns])
+        q_maxs = np.array([q_stats.get(f, stats[f])["max"] for f in fqns])
+        q_p01 = np.array([q_stats.get(f, stats[f])["p01"] for f in fqns])
+        q_p99 = np.array([q_stats.get(f, stats[f])["p99"] for f in fqns])
+        q_stds = np.array([q_stats.get(f, stats[f])["std"] for f in fqns])
+        q_out_std = np.array([q_stats.get(f, stats[f])["outlier_ratio_std"] for f in fqns])
+        q_kurt = np.array([q_stats.get(f, stats[f])["excess_kurtosis"] for f in fqns])
+        q_sqnr_t = np.array([q_stats.get(f, stats[f])["sqnr_int8_per_tensor_db"] for f in fqns])
+        q_sqnr_g = np.array([q_stats.get(f, stats[f])[sqnr_g_key] for f in fqns])
+
     fig_w = max(12.0, min(26.0, len(fqns) * 0.22))
     fig, axes = plt.subplots(3, 1, figsize=(fig_w, 11.5), sharex=True)
 
     # Panel 1: Value range (min/max, p1-p99, +-std)
     ax = axes[0]
-    ax.vlines(x, mins, maxs, color="#9aa5b1", linewidth=1.0, label="min / max")
-    colors = np.where(is_q, "#1f77b4", "#ff7f0e")
-    ax.vlines(x, p01, p99, colors=colors, linewidth=3.0, label="p1 – p99 (blue=quantized, orange=fp32)")
-    ax.plot(x, stds, color="#2ca02c", linewidth=1.2, alpha=0.85, label="+std")
+    if has_q:
+        dx = 0.18
+        ax.vlines(x - dx, mins, maxs, color="#9ecae1", linewidth=0.9, label="Before (FP32) min / max")
+        ax.vlines(x - dx, p01, p99, color="#1f77b4", linewidth=2.4, label="Before (FP32) p1 – p99")
+        ax.vlines(x + dx, q_mins, q_maxs, color="#fdae6b", linewidth=0.9, label="After (Quant) min / max")
+        ax.vlines(x + dx, q_p01, q_p99, color="#e6550d", linewidth=2.4, label="After (Quant) p1 – p99")
+        ax.plot(x, stds, color="#1f77b4", linewidth=1.1, alpha=0.85, label="Before +std")
+        ax.plot(x, q_stds, color="#e6550d", linewidth=1.1, linestyle="--", alpha=0.85, label="After +std")
+    else:
+        ax.vlines(x, mins, maxs, color="#9aa5b1", linewidth=1.0, label="min / max")
+        colors = np.where(is_q, "#1f77b4", "#ff7f0e")
+        ax.vlines(x, p01, p99, colors=colors, linewidth=3.0, label="p1 – p99 (blue=quantized, orange=fp32)")
+        ax.plot(x, stds, color="#2ca02c", linewidth=1.2, alpha=0.85, label="+std")
     ax.axhline(0.0, color="black", linewidth=0.5, alpha=0.4)
     ax.set_ylabel("Value")
-    ax.set_title(title)
-    ax.legend(loc="upper right", fontsize=8)
+    ax.set_title(title + (" — Before (FP32) vs After (Quantized)" if has_q else ""))
+    ax.legend(loc="upper right", fontsize=7.5, ncol=2 if has_q else 1)
     ax.grid(True, alpha=0.25)
 
     # Panel 2: Outlier ratios & kurtosis
     ax = axes[1]
-    ax.plot(x, out_std, marker="o", markersize=2.5, linewidth=1.2, label="absmax / std")
-    ax.plot(x, out_p999, marker="s", markersize=2.5, linewidth=1.2, label="absmax / p99.9(|x|)")
+    if has_q:
+        ax.plot(x, out_std, color="#1f77b4", marker="o", markersize=2.2, linewidth=1.2, label="Before absmax / std")
+        ax.plot(x, q_out_std, color="#e6550d", marker="s", markersize=2.2, linewidth=1.2, linestyle="--", label="After absmax / std")
+    else:
+        ax.plot(x, out_std, marker="o", markersize=2.5, linewidth=1.2, label="absmax / std")
+        ax.plot(x, out_p999, marker="s", markersize=2.5, linewidth=1.2, label="absmax / p99.9(|x|)")
     ax.set_ylabel("Outlier Ratio")
     ax.set_yscale("log")
     ax.grid(True, alpha=0.25)
     ax2 = ax.twinx()
-    ax2.plot(x, np.maximum(kurt, 1e-2), color="#d62728", alpha=0.65, linewidth=1.1, linestyle="--", label="excess kurtosis")
+    ax2.plot(
+        x,
+        np.maximum(kurt, 1e-2),
+        color="#d62728",
+        alpha=0.7,
+        linewidth=1.1,
+        linestyle="-" if has_q else "--",
+        label="Before excess kurtosis" if has_q else "excess kurtosis",
+    )
+    if has_q:
+        ax2.plot(
+            x,
+            np.maximum(q_kurt, 1e-2),
+            color="#9467bd",
+            alpha=0.8,
+            linewidth=1.1,
+            linestyle=":",
+            label="After excess kurtosis",
+        )
     ax2.set_ylabel("Excess Kurtosis", color="#d62728")
     ax2.set_yscale("log")
     h1, l1 = ax.get_legend_handles_labels()
     h2, l2 = ax2.get_legend_handles_labels()
-    ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=8)
+    ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=7.5, ncol=2 if has_q else 1)
 
-    # Panel 3: Simulated INT8 SQNR
+    # Panel 3: SQNR (simulated + actual before-vs-after when available)
     ax = axes[2]
-    ax.plot(x, sqnr_t, marker="o", markersize=2.5, linewidth=1.2, label="INT8 per-tensor SQNR (dB)")
-    g_label = "INT8 per-channel SQNR (dB)" if is_weight else "INT8 per-token (per-row) SQNR (dB)"
-    ax.plot(x, sqnr_g, marker="s", markersize=2.5, linewidth=1.2, label=g_label)
+    g_label = "per-channel" if is_weight else "per-token"
+    if has_q and is_weight and weight_diff:
+        actual_sqnr = np.array([
+            min(weight_diff[f]["actual_sqnr_db"], 60.0) if f in weight_diff else np.nan for f in fqns
+        ])
+        ax.plot(x, sqnr_t, color="#1f77b4", alpha=0.55, linewidth=1.0, label="FP32 sim INT8 per-tensor SQNR")
+        ax.plot(x, sqnr_g, color="#2ca02c", alpha=0.65, linewidth=1.1, linestyle="--", label=f"FP32 sim INT8 {g_label} SQNR")
+        ax.plot(x, actual_sqnr, color="#d62728", marker="o", markersize=2.5, linewidth=1.4, label="Actual Before vs After SQNR (dB)")
+    elif has_q:
+        ax.plot(x, sqnr_t, color="#1f77b4", marker="o", markersize=2.0, linewidth=1.1, label="Before per-tensor SQNR")
+        ax.plot(x, q_sqnr_t, color="#e6550d", marker="o", markersize=2.0, linewidth=1.1, linestyle="--", label="After per-tensor SQNR")
+        ax.plot(x, sqnr_g, color="#2ca02c", marker="s", markersize=2.0, linewidth=1.1, label=f"Before {g_label} SQNR")
+        ax.plot(x, q_sqnr_g, color="#9467bd", marker="s", markersize=2.0, linewidth=1.1, linestyle="--", label=f"After {g_label} SQNR")
+    else:
+        ax.plot(x, sqnr_t, marker="o", markersize=2.5, linewidth=1.2, label="INT8 per-tensor SQNR (dB)")
+        ax.plot(x, sqnr_g, marker="s", markersize=2.5, linewidth=1.2, label=f"INT8 {g_label} SQNR (dB)")
     ax.axhline(30.0, color="gray", linestyle=":", linewidth=0.9, label="30 dB reference")
     ax.set_ylabel("SQNR (dB)")
     ax.set_xlabel("Layer")
-    ax.legend(loc="lower right", fontsize=8)
+    ax.legend(loc="lower right", fontsize=7.5, ncol=2 if has_q else 1)
     ax.grid(True, alpha=0.25)
     _style_xticks(ax, labels)
 
@@ -721,6 +903,7 @@ def plot_by_channel(
     *,
     absmax_key: str,
     std_key: str,
+    q_stats: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Plot per-channel/embedding-dim heatmaps (grouped by channel dim) + profiles."""
     if not stats:
@@ -740,105 +923,242 @@ def plot_by_channel(
     if n_groups == 0:
         return
 
-    fig, axes = plt.subplots(n_groups, 2, figsize=(15, 4.2 * n_groups), squeeze=False)
+    has_q = q_stats is not None and any(f in q_stats for d_fqns in by_dim.values() for f in d_fqns)
+    n_cols = 3 if has_q else 2
+    fig, axes = plt.subplots(n_groups, n_cols, figsize=(6.5 * n_cols, 4.2 * n_groups), squeeze=False)
     for row, dim in enumerate(top_dims):
         fqns = by_dim[dim]
         mat_absmax = np.array([stats[f][absmax_key] for f in fqns], dtype=np.float64)
         mat_std = np.array([stats[f][std_key] for f in fqns], dtype=np.float64)
-        # Normalize each row by its median channel absmax so outlier channels pop out.
         row_med = np.maximum(np.median(mat_absmax, axis=1, keepdims=True), 1e-12)
         mat_rel = mat_absmax / row_med
 
+        if has_q:
+            q_mat_absmax = np.array(
+                [q_stats.get(f, stats[f])[absmax_key] for f in fqns], dtype=np.float64
+            )
+            q_mat_std = np.array(
+                [q_stats.get(f, stats[f])[std_key] for f in fqns], dtype=np.float64
+            )
+            q_row_med = np.maximum(np.median(q_mat_absmax, axis=1, keepdims=True), 1e-12)
+            q_mat_rel = q_mat_absmax / q_row_med
+            vmax = max(float(np.percentile(mat_rel, 99.5)), float(np.percentile(q_mat_rel, 99.5)), 2.0)
+        else:
+            vmax = max(float(np.percentile(mat_rel, 99.5)), 2.0)
+
+        y_step = max(1, len(fqns) // 12)
+        y_idx = list(range(0, len(fqns), y_step))
+
         ax_h = axes[row, 0]
-        vmax = float(np.percentile(mat_rel, 99.5))
         im = ax_h.imshow(
             mat_rel,
             aspect="auto",
             interpolation="nearest",
             cmap="inferno",
             vmin=0.0,
-            vmax=max(vmax, 2.0),
+            vmax=vmax,
         )
-        ax_h.set_title(f"dim={dim} ({len(fqns)} layers): channel absmax / row-median")
+        prefix = "Before (FP32) — " if has_q else ""
+        ax_h.set_title(f"{prefix}dim={dim} ({len(fqns)} layers): absmax / row-med", fontsize=9.5)
         ax_h.set_xlabel("Channel / Embedding Dimension")
         ax_h.set_ylabel("Layer Index")
-        y_step = max(1, len(fqns) // 12)
-        y_idx = list(range(0, len(fqns), y_step))
         ax_h.set_yticks(y_idx)
         ax_h.set_yticklabels([_short_label(fqns[i]) for i in y_idx], fontsize=6.5)
         fig.colorbar(im, ax=ax_h, fraction=0.046, pad=0.04)
 
-        ax_p = axes[row, 1]
+        if has_q:
+            ax_hq = axes[row, 1]
+            im_q = ax_hq.imshow(
+                q_mat_rel,
+                aspect="auto",
+                interpolation="nearest",
+                cmap="inferno",
+                vmin=0.0,
+                vmax=vmax,
+            )
+            ax_hq.set_title(f"After (Quant) — dim={dim} ({len(fqns)} layers): absmax / row-med", fontsize=9.5)
+            ax_hq.set_xlabel("Channel / Embedding Dimension")
+            ax_hq.set_ylabel("Layer Index")
+            ax_hq.set_yticks(y_idx)
+            ax_hq.set_yticklabels([_short_label(fqns[i]) for i in y_idx], fontsize=6.5)
+            fig.colorbar(im_q, ax=ax_hq, fraction=0.046, pad=0.04)
+
+        ax_p = axes[row, 2 if has_q else 1]
         ch = np.arange(dim)
-        # Plot early, middle, and late layer channel profiles.
         picks = sorted({0, len(fqns) // 2, len(fqns) - 1})
-        for p in picks:
-            ax_p.plot(ch, mat_absmax[p], linewidth=0.9, alpha=0.85, label=f"{_short_label(fqns[p])} (absmax)")
-        ax_p.plot(ch, mat_std.mean(axis=0), color="black", linewidth=1.2, linestyle="--", label="mean std across layers")
-        ax_p.set_title(f"dim={dim}: per-channel absmax (early/mid/late) & mean std")
+        palette = ["#1f77b4", "#2ca02c", "#d62728"]
+        for ci, p in enumerate(picks):
+            col = palette[ci % len(palette)]
+            lbl = _short_label(fqns[p])
+            ax_p.plot(
+                ch,
+                mat_absmax[p],
+                color=col,
+                linewidth=1.0,
+                alpha=0.85,
+                label=f"{lbl} (FP32)" if has_q else f"{lbl} (absmax)",
+            )
+            if has_q:
+                ax_p.plot(
+                    ch,
+                    q_mat_absmax[p],
+                    color=col,
+                    linewidth=1.0,
+                    linestyle="--",
+                    alpha=0.75,
+                    label=f"{lbl} (Quant)",
+                )
+        ax_p.plot(ch, mat_std.mean(axis=0), color="black", linewidth=1.2, linestyle="-", label="mean std (FP32)" if has_q else "mean std across layers")
+        if has_q:
+            ax_p.plot(ch, q_mat_std.mean(axis=0), color="gray", linewidth=1.2, linestyle=":", label="mean std (Quant)")
+        ax_p.set_title(
+            f"dim={dim}: Before (solid) vs After (dashed) profiles" if has_q
+            else f"dim={dim}: per-channel absmax (early/mid/late) & mean std",
+            fontsize=9.5,
+        )
         ax_p.set_xlabel("Channel / Embedding Dimension")
         ax_p.set_ylabel("Magnitude")
-        ax_p.legend(loc="upper right", fontsize=7)
+        ax_p.legend(loc="upper right", fontsize=6.5, ncol=2 if has_q else 1)
         ax_p.grid(True, alpha=0.25)
 
-    fig.suptitle(title, fontsize=13, y=1.01)
+    fig.suptitle(title + (" — Before (FP32) vs After (Quantized)" if has_q else ""), fontsize=13, y=1.01)
     fig.tight_layout()
     fig.savefig(out_path, dpi=180, bbox_inches="tight")
     plt.close(fig)
 
 
-def plot_cost_volumes(cv_stats: dict[str, dict[str, Any]], out_path: Path) -> None:
+def plot_cost_volumes(
+    cv_stats: dict[str, dict[str, Any]],
+    out_path: Path,
+    *,
+    q_cv_stats: dict[str, dict[str, Any]] | None = None,
+    cv_pair_metrics: dict[str, dict[str, Any]] | None = None,
+) -> None:
     if not cv_stats:
         return
     keys = list(cv_stats.keys())
     n = len(keys)
-    fig, axes = plt.subplots(n, 2, figsize=(14, 3.8 * n), squeeze=False)
+    has_q = q_cv_stats is not None and any(k in q_cv_stats for k in keys)
+    n_cols = 3 if has_q else 2
+    fig, axes = plt.subplots(n, n_cols, figsize=(6.3 * n_cols, 4.0 * n), squeeze=False)
 
     for row, key in enumerate(keys):
         d = cv_stats[key]
+        qd = q_cv_stats.get(key) if has_q and q_cv_stats is not None else None
+        pm = cv_pair_metrics.get(key) if cv_pair_metrics is not None else None
+
         ch = np.arange(d["num_channels"])
         c_min = np.array(d["channel_min"])
         c_max = np.array(d["channel_max"])
         c_mean = np.array(d["channel_mean"])
         c_std = np.array(d["channel_std"])
-
-        ax_c = axes[row, 0]
-        ax_c.fill_between(ch, c_min, c_max, color="#aec7e8", alpha=0.45, label="min – max")
-        ax_c.fill_between(ch, c_mean - c_std, c_mean + c_std, color="#1f77b4", alpha=0.55, label="mean ± std")
-        ax_c.plot(ch, c_mean, color="#0b3c5d", linewidth=1.2, label="mean")
         dim_label = "Feature Channel (C)" if "input" in key else "Depth Candidate (D)"
-        ax_c.set_title(
-            f"{key}  |  absmax/std={d['outlier_ratio_std']:.1f}  kurt={d['excess_kurtosis']:.1f}  "
-            f"INT8 SQNR={d['sqnr_int8_per_tensor_db']:.1f} dB"
-        )
+
+        # Column 0: Per-channel / depth-candidate profile (Before vs After)
+        ax_c = axes[row, 0]
+        ax_c.fill_between(ch, c_min, c_max, color="#aec7e8", alpha=0.38, label="Before (FP32) min–max")
+        ax_c.fill_between(ch, c_mean - c_std, c_mean + c_std, color="#1f77b4", alpha=0.45, label="Before mean ± std")
+        ax_c.plot(ch, c_mean, color="#0b3c5d", linewidth=1.3, label="Before mean")
+        if qd is not None:
+            qc_min = np.array(qd["channel_min"])
+            qc_max = np.array(qd["channel_max"])
+            qc_mean = np.array(qd["channel_mean"])
+            qc_std = np.array(qd["channel_std"])
+            ax_c.plot(ch, qc_min, color="#e6550d", linewidth=0.8, linestyle=":", alpha=0.85, label="After (Quant) min/max")
+            ax_c.plot(ch, qc_max, color="#e6550d", linewidth=0.8, linestyle=":", alpha=0.85)
+            ax_c.fill_between(ch, qc_mean - qc_std, qc_mean + qc_std, color="#ff7f0e", alpha=0.28, label="After mean ± std")
+            ax_c.plot(ch, qc_mean, color="#d62728", linewidth=1.2, linestyle="--", label="After mean")
+            ax_c.set_title(
+                f"{key}\nabsmax/std: {d['outlier_ratio_std']:.1f} → {qd['outlier_ratio_std']:.1f}  |  "
+                f"kurt: {d['excess_kurtosis']:.1f} → {qd['excess_kurtosis']:.1f}",
+                fontsize=9,
+            )
+        else:
+            ax_c.set_title(
+                f"{key}  |  absmax/std={d['outlier_ratio_std']:.1f}  kurt={d['excess_kurtosis']:.1f}  "
+                f"INT8 SQNR={d['sqnr_int8_per_tensor_db']:.1f} dB",
+                fontsize=9,
+            )
         ax_c.set_xlabel(dim_label)
         ax_c.set_ylabel("Value")
-        ax_c.legend(loc="upper right", fontsize=7.5)
+        ax_c.legend(loc="upper right", fontsize=6.8, ncol=2 if qd is not None else 1)
         ax_c.grid(True, alpha=0.25)
 
+        # Column 1: Value density histogram (Before vs After)
         ax_h = axes[row, 1]
         counts = np.array(d["hist_counts"], dtype=np.float64)
         edges = np.array(d["hist_edges"], dtype=np.float64)
         centers = 0.5 * (edges[:-1] + edges[1:])
         width = edges[1] - edges[0]
         density = counts / max(counts.sum() * width, 1e-12)
-        ax_h.bar(centers, density, width=width, color="#1f77b4", alpha=0.75)
+        ax_h.bar(centers, density, width=width, color="#1f77b4", alpha=0.55, label="Before (FP32)")
+
+        if qd is not None:
+            q_counts = np.array(qd["hist_counts"], dtype=np.float64)
+            q_edges = np.array(qd["hist_edges"], dtype=np.float64)
+            q_centers = 0.5 * (q_edges[:-1] + q_edges[1:])
+            q_width = q_edges[1] - q_edges[0]
+            q_density = q_counts / max(q_counts.sum() * q_width, 1e-12)
+            ax_h.step(q_centers, q_density, where="mid", color="#e6550d", linewidth=1.4, label="After (Quant)")
+            ax_h.fill_between(q_centers, q_density, step="mid", color="#ff7f0e", alpha=0.20)
+            ax_h.legend(loc="upper right", fontsize=7.5)
+
         ax_h.set_yscale("log")
-        step_int8 = d["absmax"] / 127.0
-        subtitle = f"INT8 step Δ={step_int8:.4g}"
-        if "int8_diagnostics" in d:
-            diag = d["int8_diagnostics"]
-            subtitle += (
-                f" | top1-agree={diag['argmax_agreement_int8']*100:.1f}%"
-                f" | cos={diag['cosine_sim_int8']:.5f}"
-                f" | KL={diag['softmax_kl_div_int8']:.2e}"
+        if pm is not None:
+            subtitle = (
+                f"Actual FP32 vs Quant: SQNR={pm['actual_sqnr_db']:.1f} dB | "
+                f"cos={pm['actual_cosine_sim']:.5f} | max|Δ|={pm['max_abs_diff']:.3f}"
             )
-        ax_h.set_title(subtitle, fontsize=9)
+            if "actual_argmax_agreement" in pm:
+                subtitle += (
+                    f"\ntop1-agree={pm['actual_argmax_agreement']*100:.1f}% | "
+                    f"KL={pm['actual_softmax_kl_div']:.2e}"
+                )
+        else:
+            step_int8 = d["absmax"] / 127.0
+            subtitle = f"INT8 step Δ={step_int8:.4g}"
+            if "int8_diagnostics" in d:
+                diag = d["int8_diagnostics"]
+                subtitle += (
+                    f" | top1-agree={diag['argmax_agreement_int8']*100:.1f}%"
+                    f" | cos={diag['cosine_sim_int8']:.5f}"
+                    f" | KL={diag['softmax_kl_div_int8']:.2e}"
+                )
+        ax_h.set_title(subtitle, fontsize=8.5)
         ax_h.set_xlabel("Value")
         ax_h.set_ylabel("Density (log)")
         ax_h.grid(True, alpha=0.25)
 
-    fig.suptitle("Cost Volume & Input Feature Distributions", fontsize=13, y=1.01)
+        # Column 2: Direct quantization error per channel / depth candidate
+        if has_q:
+            ax_e = axes[row, 2]
+            if pm is not None:
+                ch_rmse = np.array(pm["channel_rmse"])
+                ch_max_d = np.array(pm["channel_max_abs_diff"])
+                ch_shift = np.array(pm["channel_mean_shift"])
+                ax_e.plot(ch, ch_rmse, color="#d62728", linewidth=1.3, label="RMSE (After − Before)")
+                ax_e.plot(ch, ch_max_d, color="#ff7f0e", linewidth=1.0, linestyle="--", alpha=0.8, label="max |After − Before|")
+                ax_e.plot(ch, np.abs(ch_shift), color="#1f77b4", linewidth=1.0, linestyle=":", label="|mean shift|")
+                ax_e.set_yscale("log")
+                ax_e.set_title(
+                    f"Error (After − Before) | mean|Δ|={pm['mean_abs_diff']:.4f}",
+                    fontsize=9,
+                )
+            elif qd is not None:
+                ax_e.plot(ch, np.array(qd["channel_mean"]) - c_mean, color="#d62728", linewidth=1.2, label="mean(After) − mean(Before)")
+                ax_e.set_title("Mean Shift (After − Before)", fontsize=9)
+            ax_e.set_xlabel(dim_label)
+            ax_e.set_ylabel("Error Magnitude")
+            ax_e.legend(loc="upper right", fontsize=7.2)
+            ax_e.grid(True, alpha=0.25)
+
+    fig.suptitle(
+        "Cost Volume & Input Feature Distributions — Before (FP32) vs After (Quantized)"
+        if has_q
+        else "Cost Volume & Input Feature Distributions",
+        fontsize=13,
+        y=1.01,
+    )
     fig.tight_layout()
     fig.savefig(out_path, dpi=180, bbox_inches="tight")
     plt.close(fig)
@@ -849,53 +1169,109 @@ def plot_summary_histograms(
     act_stats: dict[str, dict[str, Any]],
     cv_stats: dict[str, dict[str, Any]],
     out_path: Path,
+    *,
+    q_weight_stats: dict[str, dict[str, Any]] | None = None,
+    q_act_stats: dict[str, dict[str, Any]] | None = None,
+    q_cv_stats: dict[str, dict[str, Any]] | None = None,
 ) -> None:
-    """Compare normalized (x / std) tail shapes across weights, activations, and cost volumes."""
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+    """Compare tail shapes and SQNR across weights, activations, and cost volumes (Before vs After)."""
+    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8))
 
-    def _agg_stats(d: dict[str, dict[str, Any]], label: str) -> tuple[list[float], list[float], list[float]]:
+    def _agg_stats(d: dict[str, dict[str, Any]]) -> tuple[list[float], list[float], list[float]]:
         kurt = [v["excess_kurtosis"] for v in d.values()]
         out_r = [v["outlier_ratio_p999"] for v in d.values()]
         sqnr = [v["sqnr_int8_per_tensor_db"] for v in d.values()]
         return kurt, out_r, sqnr
 
+    has_q = any(x is not None and len(x) > 0 for x in (q_weight_stats, q_act_stats, q_cv_stats))
     groups = [
-        ("Weights", weight_stats),
-        ("Activations", act_stats),
-        ("Cost Volumes", cv_stats),
+        ("Weights", weight_stats, q_weight_stats),
+        ("Activations", act_stats, q_act_stats),
+        ("Cost Volumes", cv_stats, q_cv_stats),
     ]
-    names, kurts, outs, sqnrs = [], [], [], []
-    for name, g in groups:
-        if not g:
+    names: list[str] = []
+    kurts_fp, outs_fp, sqnrs_fp = [], [], []
+    kurts_q, outs_q, sqnrs_q = [], [], []
+    for name, g_fp, g_q in groups:
+        if not g_fp:
             continue
-        k, o, s = _agg_stats(g, name)
+        k, o, s = _agg_stats(g_fp)
         names.append(name)
-        kurts.append(k)
-        outs.append(o)
-        sqnrs.append(s)
+        kurts_fp.append(k)
+        outs_fp.append(o)
+        sqnrs_fp.append(s)
+        if has_q:
+            kq, oq, sq = _agg_stats(g_q if g_q else g_fp)
+            kurts_q.append(kq)
+            outs_q.append(oq)
+            sqnrs_q.append(sq)
 
     if not names:
         plt.close(fig)
         return
 
-    axes[0].boxplot(sqnrs, labels=names, showfliers=True)
-    axes[0].set_title("Simulated Per-Tensor INT8 SQNR (dB)")
-    axes[0].set_ylabel("SQNR (dB) — higher = easier to quantize")
-    axes[0].grid(True, alpha=0.25)
+    def _grouped_box(ax, fp_data, q_data, ylabel: str, title: str, log_y: bool = False) -> None:
+        if has_q:
+            centers = np.arange(len(names)) * 2.2
+            bp1 = ax.boxplot(
+                fp_data,
+                positions=centers - 0.38,
+                widths=0.65,
+                patch_artist=True,
+                showfliers=True,
+                boxprops=dict(facecolor="#aec7e8", edgecolor="#1f77b4"),
+                medianprops=dict(color="#0b3c5d", linewidth=1.4),
+            )
+            bp2 = ax.boxplot(
+                q_data,
+                positions=centers + 0.38,
+                widths=0.65,
+                patch_artist=True,
+                showfliers=True,
+                boxprops=dict(facecolor="#ffbb78", edgecolor="#e6550d"),
+                medianprops=dict(color="#a63603", linewidth=1.4),
+            )
+            ax.set_xticks(centers)
+            ax.set_xticklabels(names)
+            ax.legend([bp1["boxes"][0], bp2["boxes"][0]], ["Before (FP32)", "After (Quant)"], loc="best", fontsize=8)
+        else:
+            ax.boxplot(fp_data, labels=names, showfliers=True)
+        ax.set_title(title)
+        ax.set_ylabel(ylabel)
+        if log_y:
+            ax.set_yscale("log")
+        ax.grid(True, alpha=0.25)
 
-    axes[1].boxplot(outs, labels=names, showfliers=True)
-    axes[1].set_title("Outlier Ratio: absmax / p99.9(|x|)")
-    axes[1].set_ylabel("Ratio (closer to 1 = fewer outliers)")
-    axes[1].set_yscale("log")
-    axes[1].grid(True, alpha=0.25)
+    _grouped_box(
+        axes[0],
+        sqnrs_fp,
+        sqnrs_q,
+        "SQNR (dB) — higher = easier to quantize",
+        "Simulated Per-Tensor INT8 SQNR (dB)",
+    )
+    _grouped_box(
+        axes[1],
+        outs_fp,
+        outs_q,
+        "Ratio (closer to 1 = fewer outliers)",
+        "Outlier Ratio: absmax / p99.9(|x|)",
+        log_y=True,
+    )
+    _grouped_box(
+        axes[2],
+        [np.maximum(k, 1e-2) for k in kurts_fp],
+        [np.maximum(k, 1e-2) for k in kurts_q] if has_q else [],
+        "Excess Kurtosis (log)",
+        "Excess Kurtosis (Gaussian = 0)",
+        log_y=True,
+    )
 
-    axes[2].boxplot([np.maximum(k, 1e-2) for k in kurts], labels=names, showfliers=True)
-    axes[2].set_title("Excess Kurtosis (Gaussian = 0)")
-    axes[2].set_ylabel("Excess Kurtosis (log)")
-    axes[2].set_yscale("log")
-    axes[2].grid(True, alpha=0.25)
-
-    fig.suptitle("Quantization Robustness Summary Across Tensor Types", fontsize=13)
+    fig.suptitle(
+        "Quantization Robustness Summary — Before (FP32) vs After (Quantized)"
+        if has_q
+        else "Quantization Robustness Summary Across Tensor Types",
+        fontsize=13,
+    )
     fig.tight_layout()
     fig.savefig(out_path, dpi=180)
     plt.close(fig)
@@ -964,43 +1340,94 @@ def main() -> None:
         raise SystemExit("No test scenes were loaded.")
 
     quantized_fqns: set[str] = set()
-    if experiment_cfg is not None and not args.skip_verify:
-        print("[1/4] Verifying quantization on scene 0...")
-        verif, quantized_fqns = verify_quantization(
-            fp32_model, experiment_cfg, args.weights, batches[0][1]
-        )
-        verif_path = args.out_dir / "quant_verification.json"
-        verif_path.write_text(json.dumps(verif, indent=2))
-        print(
-            f"  quantized linears: {verif['quantized_linear_count']} "
-            f"({verif['quantized_linear_param_fraction']*100:.1f}% of Linear params) | "
-            f"cost_volume_quant={verif['depth_predictor_cost_volume_quant_attr']!r} | "
-            f"pred max_abs_diff={verif['sample_scene_pred_max_abs_diff']:.6f} "
-            f"(cos={verif['sample_scene_pred_cosine_sim']:.6f})"
-        )
-        print(f"  wrote {verif_path}")
+    q_model: nn.Module | None = None
+    if experiment_cfg is not None:
+        if not args.skip_verify:
+            print("[1/4] Verifying quantization on scene 0...")
+            verif, quantized_fqns, q_model = verify_quantization(
+                fp32_model, experiment_cfg, args.weights, batches[0][1]
+            )
+            verif_path = args.out_dir / "quant_verification.json"
+            verif_path.write_text(json.dumps(verif, indent=2))
+            print(
+                f"  quantized linears: {verif['quantized_linear_count']} "
+                f"({verif['quantized_linear_param_fraction']*100:.1f}% of Linear params) | "
+                f"cost_volume_quant={verif['depth_predictor_cost_volume_quant_attr']!r} | "
+                f"pred max_abs_diff={verif['sample_scene_pred_max_abs_diff']:.6f} "
+                f"(cos={verif['sample_scene_pred_cosine_sim']:.6f})"
+            )
+            print(f"  wrote {verif_path}")
+        else:
+            print("[1/4] Loading quantized model (skipping scene-0 verification)...")
+            q_model = quantize_model(experiment_cfg, args.weights, device="cuda")
+            q_model.eval()
 
-    print("[2/4] Measuring weight distributions...")
+    print("[2/4] Measuring weight distributions (before & after quantization)..." if q_model is not None else "[2/4] Measuring weight distributions...")
     weight_stats = analyze_weights(fp32_model, quantized_fqns, include_conv=args.include_conv)
+    q_weight_stats: dict[str, dict[str, Any]] | None = None
+    weight_diff: dict[str, dict[str, float]] | None = None
+    if q_model is not None:
+        q_weight_stats = analyze_weights(q_model, quantized_fqns, include_conv=args.include_conv)
+        weight_diff = compare_weights(fp32_model, q_model, include_conv=args.include_conv)
 
-    print(f"[3/4] Measuring activation & cost-volume distributions over {len(batches)} scenes...")
+    print(
+        f"[3/4] Measuring activation & cost-volume distributions over {len(batches)} scenes"
+        + (" (before & after quantization)..." if q_model is not None else "...")
+    )
     collector = DistributionCollector(
         fp32_model,
         model_name=model_name,
         quantized_fqns=quantized_fqns,
         include_conv=args.include_conv,
     )
+    collector.capture_last_cv = q_model is not None
     collector.attach()
+
+    q_collector: DistributionCollector | None = None
+    cv_comparator: PairedCostVolumeComparator | None = None
+    if q_model is not None:
+        q_collector = DistributionCollector(
+            q_model,
+            model_name=model_name,
+            quantized_fqns=quantized_fqns,
+            include_conv=args.include_conv,
+        )
+        q_collector.capture_last_cv = True
+        q_collector.attach()
+        cv_comparator = PairedCostVolumeComparator()
+
     try:
         for idx, (scene, batch) in enumerate(batches):
+            collector.last_cv_tensors.clear()
             run_scene(fp32_model, batch)
+            if q_model is not None and q_collector is not None and cv_comparator is not None:
+                q_collector.last_cv_tensors.clear()
+                run_scene(q_model, batch)
+                for key, fp_t in collector.last_cv_tensors.items():
+                    q_t = q_collector.last_cv_tensors.get(key)
+                    if q_t is not None:
+                        cv_comparator.update(key, fp_t, q_t)
+                collector.last_cv_tensors.clear()
+                q_collector.last_cv_tensors.clear()
             print(f"  [{idx + 1}/{len(batches)}] {scene}")
     finally:
         collector.remove()
+        if q_collector is not None:
+            q_collector.remove()
 
     act_stats, cv_stats = collector.finalize()
+    q_act_stats: dict[str, dict[str, Any]] | None = None
+    q_cv_stats: dict[str, dict[str, Any]] | None = None
+    cv_pair_metrics: dict[str, dict[str, Any]] | None = None
+    if q_collector is not None and cv_comparator is not None:
+        q_act_stats, q_cv_stats = q_collector.finalize()
+        cv_pair_metrics = cv_comparator.finalize()
 
-    stats_payload = {
+    if q_model is not None:
+        del q_model
+        torch.cuda.empty_cache()
+
+    stats_payload: dict[str, Any] = {
         "model": model_name,
         "experiment": hydra_exp,
         "config": str(args.config) if args.config else None,
@@ -1009,6 +1436,16 @@ def main() -> None:
         "activations": act_stats,
         "cost_volumes": cv_stats,
     }
+    if q_weight_stats is not None:
+        stats_payload["quantized"] = {
+            "weights": q_weight_stats,
+            "activations": q_act_stats,
+            "cost_volumes": q_cv_stats,
+        }
+        stats_payload["before_after_comparison"] = {
+            "weights": weight_diff,
+            "cost_volumes": cv_pair_metrics,
+        }
     stats_path = args.out_dir / "stats.json"
     stats_path.write_text(json.dumps(stats_payload, indent=2))
     print(f"  wrote {stats_path}")
@@ -1019,6 +1456,8 @@ def main() -> None:
         f"{model_name} ({hydra_exp}) — Weight Distributions by Layer",
         args.out_dir / "01_weights_by_layer.png",
         is_weight=True,
+        q_stats=q_weight_stats,
+        weight_diff=weight_diff,
     )
     plot_by_channel(
         weight_stats,
@@ -1026,12 +1465,14 @@ def main() -> None:
         args.out_dir / "02_weights_by_channel.png",
         absmax_key="out_channel_absmax",
         std_key="out_channel_std",
+        q_stats=q_weight_stats,
     )
     plot_by_layer(
         act_stats,
         f"{model_name} ({hydra_exp}) — Input Activation Distributions by Layer",
         args.out_dir / "03_activations_by_layer.png",
         is_weight=False,
+        q_stats=q_act_stats,
     )
     plot_by_channel(
         act_stats,
@@ -1039,10 +1480,22 @@ def main() -> None:
         args.out_dir / "04_activations_by_channel.png",
         absmax_key="channel_absmax",
         std_key="channel_std",
+        q_stats=q_act_stats,
     )
-    plot_cost_volumes(cv_stats, args.out_dir / "05_cost_volume_distributions.png")
+    plot_cost_volumes(
+        cv_stats,
+        args.out_dir / "05_cost_volume_distributions.png",
+        q_cv_stats=q_cv_stats,
+        cv_pair_metrics=cv_pair_metrics,
+    )
     plot_summary_histograms(
-        weight_stats, act_stats, cv_stats, args.out_dir / "06_summary_histograms.png"
+        weight_stats,
+        act_stats,
+        cv_stats,
+        args.out_dir / "06_summary_histograms.png",
+        q_weight_stats=q_weight_stats,
+        q_act_stats=q_act_stats,
+        q_cv_stats=q_cv_stats,
     )
     print(f"Done. Plots and stats written to {args.out_dir}")
 
