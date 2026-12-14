@@ -18,8 +18,9 @@ quant-splat/
 │   └── anysplat_budget.py # Dependency-free VRAM / FLOP estimator behind that analysis
 ├── src/
 │   ├── config.py          # YAML config loader -> torchao.quantization.FqnToConfig
+│   ├── metrics.py         # Perceptual ColorVideoVDP JOD (JND) metric wrapper
 │   ├── quantize.py        # Programmatic entry point: quantize_model()
-│   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, encode/render ms, peak VRAM)
+│   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, JOD, encode/render ms, peak VRAM)
 │   ├── harness/           # Model discovery, Hydra composition, and checkpoint loading
 │   │   └── anysplat.py    # Registered loader for AnySplat
 │   └── models/
@@ -62,6 +63,25 @@ quant-splat/
 
    The loader builds the encoder without downloading facebook/VGGT-1B, since every VGGT tensor it keeps is in the AnySplat checkpoint.
 
+4. **Pre-build the `gsplat` CUDA extension (one-time, for AnySplat)**:
+
+   AnySplat renders Gaussians with `gsplat`, whose PyPI wheel compiles its CUDA extension lazily on first use (~3–4 minutes). Run this once on a GPU machine/node with `nvcc` available (use `uv run` so `.venv/bin/ninja` is on `PATH`):
+
+   ```bash
+   uv run --no-sync python -c "from gsplat.cuda import _backend; print(_backend._C)"
+   ```
+
+   PyTorch caches the compiled `gsplat_cuda.so` in `~/.cache/torch_extensions/<py>_<cu>/gsplat_cuda/`, so subsequent runs reuse it immediately and do **not** recompile (it only rebuilds if the cache is deleted, or if you switch Python/PyTorch/CUDA versions or GPU architectures).
+
+   **HPC / multi-node notes:**
+   - Load your CUDA toolkit module (`module load cuda`) before `uv sync` and before the one-time `gsplat` build.
+   - If `$HOME` is quota-limited or read-only on compute nodes, point `TORCH_EXTENSIONS_DIR` to a persistent scratch/project directory in both the pre-build step and your job scripts:
+     ```bash
+     export TORCH_EXTENSIONS_DIR=/scratch/$USER/torch_extensions
+     ```
+   - If your cluster mixes GPU architectures (e.g., A100 `8.0` and H100 `9.0`), set `TORCH_CUDA_ARCH_LIST="8.0;9.0"` when pre-building so one cached binary works across nodes.
+   - Run `uv sync` and weight downloads on a node with internet access, then use `uv run --no-sync python ...` on offline compute nodes.
+
 ## Running the Code
 
 Run commands from the repository root using `uv run python ...` (or `.venv/bin/python ...` / `uv run --no-sync python ...` if running offline after `uv sync`).
@@ -78,7 +98,7 @@ Omitting the path defaults to `configs/mvsplat.yaml`.
 
 ### 2. Evaluate a Quantized Model
 
-Measure PSNR, LPIPS, encode latency, render latency, and peak VRAM on the test split using a quantization YAML (`model_name` and `experiment_name` are read from the config):
+Measure PSNR, LPIPS, ColorVideoVDP JOD (Just-Objectionable-Difference / JND), encode latency, render latency, and peak VRAM on the test split using a quantization YAML (`model_name` and `experiment_name` are read from the config):
 
 ```bash
 # MVSplat
@@ -112,6 +132,16 @@ uv run python src/evaluate.py \
   --model depthsplat \
   --experiment re10k \
   --out outputs/depthsplat_fp32.json
+```
+
+Compare a quantized config directly against the unquantized FP32 baseline on the same views (adds `quant_vs_fp32` JOD/JOD-loss and `delta_vs_gt`):
+
+```bash
+uv run python src/evaluate.py \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --config configs/mvsplat.yaml \
+  --compare-fp32 \
+  --out outputs/mvsplat_w8a8_vs_fp32.json
 ```
 
 ### 4. Exporting `.ply` Splat Files
@@ -158,6 +188,11 @@ uv run python src/evaluate.py \
 | `--out` | No | `None` | Path to write summary and per-scene metrics as JSON |
 | `--splat-dir` | No | `None` | Directory to write per-scene `.ply` splat files (`<scene>.ply`) |
 | `--memory-breakdown` | No | off | Also report peak VRAM per encoder stage and the decoder (`memory_breakdown` in the JSON), from one extra untimed pass on the first scene |
+| `--cvvdp-display` | No | `standard_4k` | ColorVideoVDP display profile used for `jod` computation |
+| `--compare-fp32` | No | off | With `--config`, also run the FP32 baseline on the same scenes and report `quant_vs_fp32` JOD/PSNR/LPIPS and `delta_vs_gt` |
+| `--data-dir` | No | `src/models/anysplat/examples/vrnerf/riverview` | Image directory (or parent directory of scene folders) for pose-free AnySplat evaluation |
+| `--llffhold` | No | `4` | Hold out every Nth image as a target view for pose-free AnySplat evaluation |
+| `--max-views` | No | All views | Optional cap on total views loaded per scene (evenly subsampled) for AnySplat evaluation |
 
 ### 6. Programmatic Quantization API
 
@@ -188,7 +223,26 @@ model = quantize_model(
 )
 ```
 
-`evaluate.py` does not drive AnySplat yet. AnySplat is pose-free: its encoder takes images and predicts the context poses, and target poses must be predicted with the context views and scale-aligned before rendering (see `src/models/anysplat/src/eval_nvs.py`). `docs/anysplat_quantization.md` covers where AnySplat's memory goes and which quantization choices pay off.
+`evaluate.py` also drives AnySplat using its pose-free NVS evaluation flow (context encoding + joint context/target pose estimation + scale alignment before rendering with `gsplat`):
+
+```bash
+# Baseline AnySplat
+uv run python src/evaluate.py \
+  --weights src/models/anysplat/checkpoints/model.safetensors \
+  --model anysplat \
+  --experiment dl3dv \
+  --llffhold 4
+
+# Quantized AnySplat compared directly against the unquantized baseline
+uv run python src/evaluate.py \
+  --weights src/models/anysplat/checkpoints/model.safetensors \
+  --config configs/anysplat.yaml \
+  --compare-fp32 \
+  --llffhold 4 \
+  --out outputs/anysplat_w8a8_vs_fp32.json
+```
+
+`docs/anysplat_quantization.md` covers where AnySplat's memory goes and which quantization choices pay off.
 
 ## Writing Quantization Configs
 

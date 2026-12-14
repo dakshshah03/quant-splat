@@ -15,6 +15,7 @@ dependencies = [
     "mvsplat",
     "depthsplat",
     "anysplat",
+    "cvvdp>=0.5.7",
 ]
 
 [tool.uv.workspace]

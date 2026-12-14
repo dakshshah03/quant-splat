@@ -61,7 +61,7 @@ def load_anysplat(weights: Path, experiment_name: str) -> nn.Module:
     cfg = compose_experiment(root, experiment, _OVERRIDES)
     activate_checkout(root)
     model = _build(root, cfg)
-    load_checkpoint(model, weights, strip_prefixes=("module.", "model."))
+    load_checkpoint(model, weights, strip_prefixes=("module.", "model."), assign=True)
     return model
 
 
