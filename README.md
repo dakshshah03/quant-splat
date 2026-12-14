@@ -18,8 +18,9 @@ quant-splat/
 │   └── anysplat_budget.py # Dependency-free VRAM / FLOP estimator behind that analysis
 ├── src/
 │   ├── config.py          # YAML config loader -> torchao.quantization.FqnToConfig
+│   ├── metrics.py         # Perceptual ColorVideoVDP JOD (JND) metric wrapper
 │   ├── quantize.py        # Programmatic entry point: quantize_model()
-│   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, encode/render ms, peak VRAM)
+│   ├── evaluate.py        # Evaluation CLI (PSNR, LPIPS, JOD, encode/render ms, peak VRAM)
 │   ├── harness/           # Model discovery, Hydra composition, and checkpoint loading
 │   │   └── anysplat.py    # Registered loader for AnySplat
 │   └── models/
@@ -78,7 +79,7 @@ Omitting the path defaults to `configs/mvsplat.yaml`.
 
 ### 2. Evaluate a Quantized Model
 
-Measure PSNR, LPIPS, encode latency, render latency, and peak VRAM on the test split using a quantization YAML (`model_name` and `experiment_name` are read from the config):
+Measure PSNR, LPIPS, ColorVideoVDP JOD (Just-Objectionable-Difference / JND), encode latency, render latency, and peak VRAM on the test split using a quantization YAML (`model_name` and `experiment_name` are read from the config):
 
 ```bash
 # MVSplat
@@ -112,6 +113,16 @@ uv run python src/evaluate.py \
   --model depthsplat \
   --experiment re10k \
   --out outputs/depthsplat_fp32.json
+```
+
+Compare a quantized config directly against the unquantized FP32 baseline on the same views (adds `quant_vs_fp32` JOD/JOD-loss and `delta_vs_gt`):
+
+```bash
+uv run python src/evaluate.py \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --config configs/mvsplat.yaml \
+  --compare-fp32 \
+  --out outputs/mvsplat_w8a8_vs_fp32.json
 ```
 
 ### 4. Exporting `.ply` Splat Files
@@ -158,6 +169,8 @@ uv run python src/evaluate.py \
 | `--out` | No | `None` | Path to write summary and per-scene metrics as JSON |
 | `--splat-dir` | No | `None` | Directory to write per-scene `.ply` splat files (`<scene>.ply`) |
 | `--memory-breakdown` | No | off | Also report peak VRAM per encoder stage and the decoder (`memory_breakdown` in the JSON), from one extra untimed pass on the first scene |
+| `--cvvdp-display` | No | `standard_4k` | ColorVideoVDP display profile used for `jod` computation |
+| `--compare-fp32` | No | off | With `--config`, also run the FP32 baseline on the same scenes and report `quant_vs_fp32` JOD/PSNR/LPIPS and `delta_vs_gt` |
 
 ### 6. Programmatic Quantization API
 
