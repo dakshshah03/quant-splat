@@ -63,6 +63,25 @@ quant-splat/
 
    The loader builds the encoder without downloading facebook/VGGT-1B, since every VGGT tensor it keeps is in the AnySplat checkpoint.
 
+4. **Pre-build the `gsplat` CUDA extension (one-time, for AnySplat)**:
+
+   AnySplat renders Gaussians with `gsplat`, whose PyPI wheel compiles its CUDA extension lazily on first use (~3–4 minutes). Run this once on a GPU machine/node with `nvcc` available (use `uv run` so `.venv/bin/ninja` is on `PATH`):
+
+   ```bash
+   uv run --no-sync python -c "from gsplat.cuda import _backend; print(_backend._C)"
+   ```
+
+   PyTorch caches the compiled `gsplat_cuda.so` in `~/.cache/torch_extensions/<py>_<cu>/gsplat_cuda/`, so subsequent runs reuse it immediately and do **not** recompile (it only rebuilds if the cache is deleted, or if you switch Python/PyTorch/CUDA versions or GPU architectures).
+
+   **HPC / multi-node notes:**
+   - Load your CUDA toolkit module (`module load cuda`) before `uv sync` and before the one-time `gsplat` build.
+   - If `$HOME` is quota-limited or read-only on compute nodes, point `TORCH_EXTENSIONS_DIR` to a persistent scratch/project directory in both the pre-build step and your job scripts:
+     ```bash
+     export TORCH_EXTENSIONS_DIR=/scratch/$USER/torch_extensions
+     ```
+   - If your cluster mixes GPU architectures (e.g., A100 `8.0` and H100 `9.0`), set `TORCH_CUDA_ARCH_LIST="8.0;9.0"` when pre-building so one cached binary works across nodes.
+   - Run `uv sync` and weight downloads on a node with internet access, then use `uv run --no-sync python ...` on offline compute nodes.
+
 ## Running the Code
 
 Run commands from the repository root using `uv run python ...` (or `.venv/bin/python ...` / `uv run --no-sync python ...` if running offline after `uv sync`).
