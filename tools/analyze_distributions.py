@@ -23,6 +23,11 @@ Usage (from repository root):
       --model mvsplat --experiment re10k \
       --num-scenes 5 \
       --out-dir outputs/distributions/mvsplat
+
+Cost volumes also get the signed INT8 quantize->dequantize error (dequant - orig), averaged
+along every axis (view, depth candidate, H, W, scene), by value and by position inside one
+step: ``int8_bias`` in stats.json, ``07_cost_volume_quant_bias_<key>.png`` and
+``cv_bias_<key>[_maps].npz``. ``--bias-only`` measures just that and skips the rest.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 import matplotlib
+import matplotlib.ticker
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -229,6 +235,141 @@ class StreamingChannelStats:
         }
 
 
+# Axis names of a [N, D, H, W] cost volume. N is (v b); evaluation uses b=1, so N is the view.
+_CV_AXES = ("view", "depth", "H", "W")
+
+
+class QuantBiasStats:
+    """Signed INT8 quantize->dequantize error (x_q - x) of a [N, D, H, W] tensor, across scenes.
+
+    The per-element sums keep every axis, so any axis or pair of axes can be averaged at the
+    end. Error is also binned by value (x / step) and by position inside one step, to tell a
+    rounding bias from a clipping bias.
+    """
+
+    VALUE_BINS = 64
+    FRAC_BINS = 20
+
+    def __init__(self) -> None:
+        self.shape: tuple[int, ...] | None = None
+        self.per_element = True
+        self.err_sum: np.ndarray | None = None
+        self.abs_err_sum: np.ndarray | None = None
+        self.calls = 0
+        self.count = 0
+        self.g_err = 0.0
+        self.g_abs_err = 0.0
+        self.g_err_lsb = 0.0
+        self.clipped = 0
+        self.steps: list[float] = []
+        self.per_scene_mean_err: list[float] = []
+        self.per_scene_mean_abs_err: list[float] = []
+        edges = np.linspace(-127.5, 127.5, self.VALUE_BINS + 1)
+        self.value_edges = edges
+        self.value_err = np.zeros(self.VALUE_BINS)
+        self.value_count = np.zeros(self.VALUE_BINS)
+        self.frac_err = np.zeros(self.FRAC_BINS)
+        self.frac_count = np.zeros(self.FRAC_BINS)
+
+    def update(self, x: torch.Tensor, x_q: torch.Tensor) -> None:
+        """Add one call. ``x`` is the FP32 tensor and ``x_q`` its per-tensor INT8 round trip."""
+        if x.ndim != 4 or x.numel() == 0:
+            return
+        x = x.detach().float()
+        err = (x_q.detach().float() - x).double()
+        step = float(x.abs().amax().clamp(min=1e-8).item() / 127.0)
+
+        shape = tuple(x.shape)
+        if self.shape is None:
+            self.shape = shape
+        elif shape != self.shape and self.per_element:
+            # Scenes with different sizes can't share element sums; keep only global stats.
+            self.per_element = False
+            self.err_sum = self.abs_err_sum = None
+        if self.per_element:
+            e = err.cpu().numpy()
+            if self.err_sum is None:
+                self.err_sum = np.zeros(shape)
+                self.abs_err_sum = np.zeros(shape)
+            self.err_sum += e
+            self.abs_err_sum += np.abs(e)
+
+        n = x.numel()
+        mean_err = err.mean().item()
+        mean_abs = err.abs().mean().item()
+        self.calls += 1
+        self.count += n
+        self.g_err += err.sum().item()
+        self.g_abs_err += err.abs().sum().item()
+        self.g_err_lsb += mean_err / step * n
+        self.clipped += int(((x / step).round().abs() > 127).sum().item())
+        self.steps.append(step)
+        self.per_scene_mean_err.append(mean_err)
+        self.per_scene_mean_abs_err.append(mean_abs)
+
+        u = (x / step).double()
+        e_lsb = (err / step).flatten()
+        v_idx = torch.bucketize(u.flatten(), torch.as_tensor(self.value_edges[1:-1], device=u.device))
+        self.value_err += torch.bincount(v_idx, weights=e_lsb, minlength=self.VALUE_BINS).cpu().numpy()
+        self.value_count += torch.bincount(v_idx, minlength=self.VALUE_BINS).cpu().numpy()
+        frac = (u - u.floor()).flatten()
+        f_idx = (frac * self.FRAC_BINS).long().clamp(0, self.FRAC_BINS - 1)
+        self.frac_err += torch.bincount(f_idx, weights=e_lsb, minlength=self.FRAC_BINS).cpu().numpy()
+        self.frac_count += torch.bincount(f_idx, minlength=self.FRAC_BINS).cpu().numpy()
+
+    def mean_err_map(self) -> np.ndarray | None:
+        """Mean signed error per element over scenes, shape [N, D, H, W]."""
+        if not self.per_element or self.err_sum is None or self.calls == 0:
+            return None
+        return self.err_sum / self.calls
+
+    def finalize(self) -> dict[str, Any]:
+        if self.calls == 0:
+            return {}
+        step = float(np.mean(self.steps))
+        out: dict[str, Any] = {
+            "shape": list(self.shape) if self.shape else None,
+            "axes": list(_CV_AXES),
+            "num_scenes": self.calls,
+            "global": {
+                "mean_err": self.g_err / self.count,
+                "mean_abs_err": self.g_abs_err / self.count,
+                "mean_err_lsb": self.g_err_lsb / self.count,
+                "mean_step": step,
+                "clip_frac": self.clipped / self.count,
+            },
+            "by_axis": {
+                "scene": {
+                    "mean_err": self.per_scene_mean_err,
+                    "mean_abs_err": self.per_scene_mean_abs_err,
+                    "step": self.steps,
+                }
+            },
+        }
+        mean_err = self.mean_err_map()
+        if mean_err is not None:
+            mean_abs = self.abs_err_sum / self.calls
+            for i, name in enumerate(_CV_AXES):
+                others = tuple(j for j in range(4) if j != i)
+                out["by_axis"][name] = {
+                    "mean_err": mean_err.mean(axis=others).tolist(),
+                    "mean_abs_err": mean_abs.mean(axis=others).tolist(),
+                }
+            out["by_axis_pair"] = {"depth_x_view": mean_err.mean(axis=(2, 3)).T.tolist()}
+        centers = 0.5 * (self.value_edges[:-1] + self.value_edges[1:])
+        out["by_value_bin"] = {
+            "center_lsb": centers.tolist(),
+            "mean_err_lsb": (self.value_err / np.maximum(self.value_count, 1)).tolist(),
+            "count": self.value_count.astype(int).tolist(),
+        }
+        out["by_step_position"] = {
+            "center": ((np.arange(self.FRAC_BINS) + 0.5) / self.FRAC_BINS).tolist(),
+            "mean_err_lsb": (self.frac_err / np.maximum(self.frac_count, 1)).tolist(),
+            "count": self.frac_count.astype(int).tolist(),
+        }
+        return out
+
+
 # ---------------------------------------------------------------------------
 # Weight analysis
 # ---------------------------------------------------------------------------
@@ -374,8 +515,10 @@ class DistributionCollector:
         model_name: str,
         quantized_fqns: set[str],
         include_conv: bool = False,
+        cost_volume_only: bool = False,
     ) -> None:
         self.model = model
+        self.cost_volume_only = cost_volume_only
         self.model_name = model_name.lower()
         self.quantized_fqns = quantized_fqns
         self.include_conv = include_conv
@@ -386,9 +529,13 @@ class DistributionCollector:
         self.cv_softmax_diagnostics: dict[str, list[dict[str, float]]] = {}
         self.capture_last_cv: bool = False
         self.last_cv_tensors: dict[str, torch.Tensor] = {}
+        self.cv_bias: dict[str, QuantBiasStats] = {}
         self._handles: list[Any] = []
 
     def attach(self) -> None:
+        if self.cost_volume_only:
+            self._attach_cost_volume_hooks()
+            return
         target_types = (nn.Linear, nn.Conv2d) if self.include_conv else (nn.Linear,)
         for fqn, mod in self.model.named_modules():
             if not isinstance(mod, target_types):
@@ -440,6 +587,7 @@ class DistributionCollector:
         """Measure softmax entropy & INT8 perturbation on depth logits / raw cost volume."""
         x = logits_ndhw.detach().float()
         x_q = _sim_int8_per_tensor(x)
+        self.cv_bias.setdefault(key, QuantBiasStats()).update(x, x_q)
         p_fp = F.softmax(x, dim=1)
         p_q = F.softmax(x_q, dim=1)
         top1_agree = (x.argmax(dim=1) == x_q.argmax(dim=1)).float().mean().item()
@@ -550,6 +698,9 @@ class DistributionCollector:
                     d["int8_diagnostics"] = {
                         k: float(sum(row[k] for row in diags) / len(diags)) for k in diags[0]
                     }
+                bias = self.cv_bias.get(key)
+                if bias is not None:
+                    d["int8_bias"] = bias.finalize()
                 cv_out[key] = d
         return act_out, cv_out
 
@@ -1164,6 +1315,142 @@ def plot_cost_volumes(
     plt.close(fig)
 
 
+def save_cost_volume_bias_maps(collector: "DistributionCollector", out_dir: Path) -> list[Path]:
+    """Write per-key bias maps.
+
+    ``cv_bias_<key>.npz`` holds the full mean signed error [N, D, H, W] (float32). It can be
+    several MB. ``cv_bias_<key>_maps.npz`` holds the small two-axis means, for download.
+    """
+    written: list[Path] = []
+    for key, stats in collector.cv_bias.items():
+        m = stats.mean_err_map()
+        if m is None:
+            continue
+        full = out_dir / f"cv_bias_{key}.npz"
+        np.savez_compressed(full, mean_err=m.astype(np.float32), axes=np.array(_CV_AXES))
+        maps = out_dir / f"cv_bias_{key}_maps.npz"
+        np.savez_compressed(
+            maps,
+            view_x_depth=m.mean(axis=(2, 3)).astype(np.float32),
+            depth_x_H=m.mean(axis=(0, 3)).astype(np.float32),
+            depth_x_W=m.mean(axis=(0, 2)).astype(np.float32),
+            H_x_W=m.mean(axis=(0, 1)).astype(np.float32),
+        )
+        written += [full, maps]
+    return written
+
+
+def _bias_line(ax, y: list[float], band: list[float] | None, step: float, xlabel: str, title: str) -> None:
+    x = np.arange(len(y))
+    y_arr = np.asarray(y)
+    if band is not None:
+        b = np.asarray(band)
+        ax.fill_between(x, -b, b, color="#c7c7c7", alpha=0.5, label="±mean |err|")
+    ax.plot(x, y_arr, color="#d62728", linewidth=1.2, marker="o" if len(y) <= 32 else None, ms=3,
+            label="mean signed err")
+    ax.axhline(0, color="black", linestyle="--", linewidth=0.8)
+    for s in (-0.5 * step, 0.5 * step):
+        ax.axhline(s, color="#1f77b4", linestyle=":", linewidth=0.8)
+    ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
+    ax.set_title(title, fontsize=9)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("dequant − orig")
+    ax.grid(True, alpha=0.25)
+
+
+def _bias_heat(ax, fig, m: np.ndarray, xlabel: str, ylabel: str, title: str) -> None:
+    lim = float(np.abs(m).max()) or 1e-12
+    im = ax.imshow(m, aspect="auto", cmap="RdBu_r", vmin=-lim, vmax=lim, interpolation="nearest")
+    fig.colorbar(im, ax=ax, shrink=0.9)
+    ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
+    ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
+    ax.set_title(title, fontsize=9)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+
+
+def plot_cost_volume_bias(
+    cv_stats: dict[str, dict[str, Any]], collector: "DistributionCollector", out_dir: Path
+) -> list[Path]:
+    """Write ``07_cost_volume_quant_bias_<key>.png``, one figure per tensor."""
+    written: list[Path] = []
+    for key, d in cv_stats.items():
+        b = d.get("int8_bias")
+        if not b:
+            continue
+        g = b["global"]
+        step = g["mean_step"]
+        fig, axes = plt.subplots(2, 5, figsize=(27, 10), layout="constrained")
+        top, bot = axes
+        fig.suptitle(
+            f"{key}: INT8 per-tensor quantize→dequantize bias (dequant − orig)\n"
+            f"mean err={g['mean_err']:.3e} ({g['mean_err_lsb']:+.4f} LSB)   mean |err|={g['mean_abs_err']:.3e}   "
+            f"step={step:.3e}   clip={g['clip_frac']:.2e}   scenes={b['num_scenes']}",
+            fontsize=13,
+        )
+
+        by = b["by_axis"]
+        for ax, name, label in zip(top[:4], ("depth", "H", "W", "view"),
+                                   ("Depth candidate (D)", "Row (H)", "Column (W)", "View (N)")):
+            if name in by:
+                _bias_line(ax, by[name]["mean_err"], by[name]["mean_abs_err"], step, label, f"bias by {name}")
+            else:
+                ax.set_visible(False)
+        sc = by["scene"]
+        _bias_line(top[4], sc["mean_err"], sc["mean_abs_err"], step, "Scene", "bias by scene")
+
+        m = collector.cv_bias[key].mean_err_map()
+        if m is not None:
+            _bias_heat(bot[0], fig, m.mean(axis=(0, 3)), "Row (H)", "Depth (D)", "mean err: D × H")
+            _bias_heat(bot[1], fig, m.mean(axis=(0, 1)), "Column (W)", "Row (H)", "mean err: H × W")
+            _bias_heat(bot[2], fig, m.mean(axis=(2, 3)), "Depth (D)", "View (N)", "mean err: view × D")
+        else:
+            for ax in bot[:3]:
+                ax.set_visible(False)
+
+        vb = b["by_value_bin"]
+        cnt = np.asarray(vb["count"])
+        keep = cnt > 0
+        ax = bot[3]
+        ax.bar(np.asarray(vb["center_lsb"])[keep], np.asarray(vb["mean_err_lsb"])[keep], width=3.6, color="#9467bd")
+        ax.axhline(0, color="black", linestyle="--", linewidth=0.8)
+        ax.set_title("bias vs value (x / step)", fontsize=9)
+        ax.set_xlabel("x / step (int8 level)")
+        ax.set_ylabel("mean err (LSB)")
+        ax.grid(True, alpha=0.25)
+
+        sp = b["by_step_position"]
+        ax = bot[4]
+        ax.bar(sp["center"], sp["mean_err_lsb"], width=0.9 / len(sp["center"]), color="#2ca02c")
+        ax.axhline(0, color="black", linestyle="--", linewidth=0.8)
+        ax.set_title("bias vs position inside one step", fontsize=9)
+        ax.set_xlabel("frac(x / step)")
+        ax.set_ylabel("mean err (LSB)")
+        ax.grid(True, alpha=0.25)
+
+        out_path = out_dir / f"07_cost_volume_quant_bias_{key}.png"
+        fig.savefig(out_path, dpi=120)
+        plt.close(fig)
+        written.append(out_path)
+    return written
+
+
+def print_bias_summary(cv_stats: dict[str, dict[str, Any]]) -> None:
+    for key, d in cv_stats.items():
+        b = d.get("int8_bias")
+        if not b:
+            continue
+        g = b["global"]
+        line = (f"  {key}: mean err={g['mean_err']:+.3e} ({g['mean_err_lsb']:+.4f} LSB), "
+                f"mean |err|={g['mean_abs_err']:.3e}, clip={g['clip_frac']:.1e}")
+        depth = b["by_axis"].get("depth")
+        if depth:
+            arr = np.asarray(depth["mean_err"])
+            i = int(np.abs(arr).argmax())
+            line += f", worst depth D={i}: {arr[i]:+.3e}"
+        print(line)
+
+
 def plot_summary_histograms(
     weight_stats: dict[str, dict[str, Any]],
     act_stats: dict[str, dict[str, Any]],
@@ -1292,6 +1579,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--include-conv", action="store_true", help="also measure Conv2d weights and activations")
     parser.add_argument("--skip-verify", action="store_true", help="skip quantized-vs-fp32 verification pass")
     parser.add_argument("--out-dir", type=Path, required=True, help="directory for plots and JSON stats")
+    parser.add_argument(
+        "--bias-only",
+        action="store_true",
+        help="only measure cost volumes and their INT8 bias; skip verification, weights, and layer activations",
+    )
     args = parser.parse_args()
 
     if args.config is not None and (args.model or args.experiment):
@@ -1341,7 +1633,7 @@ def main() -> None:
 
     quantized_fqns: set[str] = set()
     q_model: nn.Module | None = None
-    if experiment_cfg is not None:
+    if experiment_cfg is not None and not args.bias_only:
         if not args.skip_verify:
             print("[1/4] Verifying quantization on scene 0...")
             verif, quantized_fqns, q_model = verify_quantization(
@@ -1366,10 +1658,14 @@ def main() -> None:
             q_model = quantize_model(experiment_cfg, args.weights, device="cuda")
             q_model.eval()
 
-    print("[2/4] Measuring weight distributions (before & after quantization)..." if q_model is not None else "[2/4] Measuring weight distributions...")
-    weight_stats = analyze_weights(fp32_model, quantized_fqns, include_conv=args.include_conv)
     q_weight_stats: dict[str, dict[str, Any]] | None = None
     weight_diff: dict[str, dict[str, float]] | None = None
+    if args.bias_only:
+        print("[2/4] Skipping weight distributions (--bias-only)")
+        weight_stats: dict[str, dict[str, Any]] = {}
+    else:
+        print("[2/4] Measuring weight distributions (before & after quantization)..." if q_model is not None else "[2/4] Measuring weight distributions...")
+        weight_stats = analyze_weights(fp32_model, quantized_fqns, include_conv=args.include_conv)
     if q_model is not None:
         q_weight_stats = analyze_weights(q_model, quantized_fqns, include_conv=args.include_conv)
         weight_diff = compare_weights(fp32_model, q_model, include_conv=args.include_conv)
@@ -1383,6 +1679,7 @@ def main() -> None:
         model_name=model_name,
         quantized_fqns=quantized_fqns,
         include_conv=args.include_conv,
+        cost_volume_only=args.bias_only,
     )
     collector.capture_last_cv = q_model is not None
     collector.attach()
@@ -1426,6 +1723,10 @@ def main() -> None:
     if q_collector is not None and cv_comparator is not None:
         q_act_stats, q_cv_stats = q_collector.finalize()
         cv_pair_metrics = cv_comparator.finalize()
+    print("  INT8 quantize->dequantize bias (dequant - orig):")
+    print_bias_summary(cv_stats)
+    for path in save_cost_volume_bias_maps(collector, args.out_dir):
+        print(f"  wrote {path}")
 
     if q_model is not None:
         del q_model
@@ -1455,6 +1756,12 @@ def main() -> None:
     print(f"  wrote {stats_path}")
 
     print("[4/4] Rendering plots...")
+    for path in plot_cost_volume_bias(cv_stats, collector, args.out_dir):
+        print(f"  wrote {path}")
+    if args.bias_only:
+        plot_cost_volumes(cv_stats, args.out_dir / "05_cost_volume_distributions.png")
+        print(f"Done. Plots and stats written to {args.out_dir}")
+        return
     plot_by_layer(
         weight_stats,
         f"{model_name} ({hydra_exp}) — Weight Distributions by Layer",
