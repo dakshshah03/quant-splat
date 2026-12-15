@@ -1,0 +1,63 @@
+[project]
+name = "resplat"
+version = "0.1.0"
+description = "ReSplat: learning recurrent Gaussian splatting (cvg/resplat at cae7ddc)"
+readme = "README.md"
+requires-python = ">=3.12"
+# Inference / evaluation dependencies. Versions are left open so the uv workspace
+# resolves them together with the other members' pins (upstream pins torch 2.7 / cu128).
+dependencies = [
+    "torch>=2.14.0",
+    "torchvision>=0.24.0",
+    "numpy",
+    "beartype",
+    "colorama",
+    "colorspacious",
+    "dacite",
+    "e3nn",
+    "einops",
+    "hydra-core",
+    "jaxtyping",
+    "lpips",
+    "matplotlib",
+    "moviepy",
+    "opencv-python-headless>=4.13.0.90,<5",
+    "pillow",
+    "plyfile",
+    "pytorch-lightning",
+    "scikit-image",
+    "scipy",
+    "sk-video",
+    "tqdm",
+    "wandb",
+    "gsplat==1.5.3",
+    "pointops",
+]
+
+# Application checkout: `python -m src.main` from this directory. Not an installable distribution.
+[tool.uv]
+package = false
+# pointops is a CUDA extension built with the pip CUDA 13.4 toolkit (see the workspace
+# root pyproject.toml, whose settings are the ones uv reads).
+extra-build-dependencies = { "pointops" = [
+    { requirement = "torch", match-runtime = true },
+    "setuptools>=77",
+    "wheel",
+    "ninja",
+    "numpy",
+    "nvidia-cuda-nvcc==13.4.*",
+    "nvidia-cuda-crt==13.4.*",
+    "nvidia-nvvm==13.4.*",
+    "nvidia-cuda-runtime==13.4.*",
+    "nvidia-cuda-cccl>=13.3",
+] }
+
+[[tool.uv.index]]
+name = "pytorch-cu134"
+url = "https://download.pytorch.org/whl/cu134"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu134" }
+torchvision = { index = "pytorch-cu134" }
+pointops = { path = "src/model/encoder/pointops" }

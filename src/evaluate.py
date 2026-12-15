@@ -294,8 +294,19 @@ def run_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> d
     torch.cuda.reset_peak_memory_stats()
     start.record()
     encoder_out = model.encoder(context, 0, **encoder_kwargs)
-    encoded.record()
     gaussians = encoder_out["gaussians"] if isinstance(encoder_out, dict) else encoder_out
+    # ReSplat: recurrent refinement of the initial Gaussians, fed by the rendering error
+    # on the context views. It is part of encoding. Target views are not passed in, so
+    # it renders nothing extra; each step's Gaussians are rendered after timing instead.
+    steps = None
+    num_refine = getattr(getattr(model.encoder, "cfg", None), "num_refine", 0)
+    if num_refine and hasattr(model.encoder, "forward_update"):
+        refined = model.encoder.forward_update(
+            context, None, encoder_out["condition_features"], gaussians, model.decoder
+        )
+        steps = [gaussians, *refined["gaussian"]]
+        gaussians = steps[-1]
+    encoded.record()
     output = model.decoder.forward(
         gaussians,
         target["extrinsics"],
@@ -314,6 +325,14 @@ def run_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> d
         "render_ms": encoded.elapsed_time(rendered),
         "peak_bytes": torch.cuda.max_memory_allocated(),
     }
+    if steps is not None:
+        # Target views rendered from the initial Gaussians and after each refinement step.
+        result["step_preds"] = [
+            model.decoder.forward(
+                g, target["extrinsics"], target["intrinsics"], target["near"], target["far"], (h, w)
+            ).color[0]
+            for g in steps
+        ]
     if export_splat:
         assert visualization_dump is not None
         if "scales" not in visualization_dump or "rotations" not in visualization_dump:
@@ -509,6 +528,11 @@ def evaluate(
                 "peak_vram_mb": (out["peak_bytes"] - metric_bytes) / 2**20,
             }
         )
+        if "step_preds" in out:
+            # PSNR after 0 (initial Gaussians), 1, ..., num_refine refinement steps.
+            results[-1]["psnr_steps"] = [
+                compute_psnr(out["gt"], step).mean().item() for step in out["step_preds"]
+            ]
         print(
             f"[{index + 1}] {scene}  psnr {results[-1]['psnr']:.2f}  "
             f"lpips {results[-1]['lpips']:.3f}  jod {results[-1]['jod']:.2f}  "
@@ -524,7 +548,7 @@ def summarize(per_scene: list[dict]) -> dict:
     def mean(key: str) -> float:
         return sum(row[key] for row in per_scene) / len(per_scene)
 
-    return {
+    summary = {
         "psnr": mean("psnr"),
         "lpips": mean("lpips"),
         "jod": mean("jod"),
@@ -532,6 +556,12 @@ def summarize(per_scene: list[dict]) -> dict:
         "render_ms": mean("render_ms"),
         "peak_vram_mb": max(row["peak_vram_mb"] for row in per_scene),
     }
+    if all("psnr_steps" in row for row in per_scene):
+        n = len(per_scene[0]["psnr_steps"])
+        summary["psnr_steps"] = [
+            sum(row["psnr_steps"][i] for row in per_scene) / len(per_scene) for i in range(n)
+        ]
+    return summary
 
 
 def summarize_fp32_comparison(per_scene: list[dict]) -> dict:

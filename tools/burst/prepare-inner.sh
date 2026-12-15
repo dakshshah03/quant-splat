@@ -17,6 +17,7 @@ echo "== uv sync"
 echo "== import check (CPU; GPU jobs use the host driver via --nv)"
 LD_LIBRARY_PATH=/usr/local/cuda/compat:${LD_LIBRARY_PATH:-} .venv/bin/python - <<'EOF'
 import cv2, torch, torchao, diff_gaussian_rasterization  # noqa: F401
+import pointops  # noqa: F401  (ReSplat kNN CUDA extension, built by uv sync)
 print("cv2", cv2.__version__)
 print("torch", torch.__version__, "cuda", torch.version.cuda, "| torchao", torchao.__version__)
 EOF
@@ -79,6 +80,19 @@ if [ ! -e "$D/datasets/re10k" ]; then
   ln -s "$(readlink -f "$M/datasets/re10k")" "$D/datasets/re10k"
 fi
 ls -l "$D/datasets/re10k/test" | head -5
+
+echo "== ReSplat checkpoint (MODEL_ZOO.md) and RE10K (shared with MVSplat)"
+R="$PROJECT/src/models/resplat"
+RS_CKPT="resplat-base-re10k-256x256-view2-b90d1b53.pth"
+mkdir -p "$R/pretrained" "$R/datasets"
+if [ ! -s "$R/pretrained/$RS_CKPT" ]; then
+  hf download haofeixu/resplat "$RS_CKPT" --local-dir "$R/pretrained"
+fi
+sha256sum "$R/pretrained/$RS_CKPT" | grep -q '^b90d1b53' || { echo "ReSplat checksum mismatch"; exit 1; }
+ls -l "$R/pretrained/$RS_CKPT"
+if [ ! -e "$R/datasets/re10k" ]; then
+  ln -s "$(readlink -f "$M/datasets/re10k")" "$R/datasets/re10k"
+fi
 
 echo "== AnySplat checkpoint (lhjiang/anysplat)"
 A="$PROJECT/src/models/anysplat"

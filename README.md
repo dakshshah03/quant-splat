@@ -11,7 +11,8 @@ quant-splat/
 ├── configs/
 │   ├── depthsplat.yaml    # Example mixed-precision PTQ config for DepthSplat (RE10K)
 │   ├── mvsplat.yaml       # Example mixed-precision PTQ config for MVSplat (RE10K)
-│   └── anysplat.yaml      # Mixed-precision PTQ config for AnySplat (VGGT backbone)
+│   ├── anysplat.yaml      # Mixed-precision PTQ config for AnySplat (VGGT backbone)
+│   └── resplat.yaml       # Mixed-precision PTQ config for ReSplat (RE10K, 2 views)
 ├── docs/
 │   └── anysplat_quantization.md  # Static memory / FLOP analysis of AnySplat
 ├── tools/
@@ -27,7 +28,8 @@ quant-splat/
 │   └── models/
 │       ├── depthsplat/    # DepthSplat checkout (uv workspace member)
 │       ├── mvsplat/       # MVSplat checkout (uv workspace member)
-│       └── anysplat/      # AnySplat checkout (uv workspace member)
+│       ├── anysplat/      # AnySplat checkout (uv workspace member)
+│       └── resplat/       # ReSplat checkout (uv workspace member)
 ├── tests/                 # Unit tests (quantization tree, metrics)
 ├── outputs/               # Saved evaluation JSON reports
 └── pyproject.toml         # uv workspace and PyTorch CUDA 13.4 dependency config
@@ -252,9 +254,24 @@ uv run python src/evaluate.py \
 
 `docs/anysplat_quantization.md` covers where AnySplat's memory goes and which quantization choices pay off.
 
+### 7b. ReSplat
+
+[ReSplat](https://github.com/cvg/resplat) (ECCV 2026) predicts an initial set of Gaussians with a DepthSplat-style network, then refines them for a few steps with a small recurrent network fed by the rendering error on the context views. We evaluate `resplat-base-re10k-256x256-view2-b90d1b53.pth` (223M parameters, 2 refinement steps) on the same RE10K test scenes as MVSplat and DepthSplat:
+
+```bash
+mkdir -p src/models/resplat/pretrained
+hf download haofeixu/resplat resplat-base-re10k-256x256-view2-b90d1b53.pth --local-dir src/models/resplat/pretrained
+ln -s "$(readlink -f src/models/mvsplat/datasets/re10k)" src/models/resplat/datasets/re10k
+
+uv run python src/evaluate.py --model resplat --experiment re10k_view2 \
+  --weights src/models/resplat/pretrained/resplat-base-re10k-256x256-view2-b90d1b53.pth
+```
+
+The `re10k_view2` experiment is the authors' RE10K evaluation command with mixed precision turned off, so the baseline is FP32 like the other models' (upstream runs these parts under bf16 autocast). Encoding time includes the refinement steps, and each run also reports `psnr_steps`, the PSNR after 0, 1 and 2 refinement steps. Its kNN extension (`pointops`) is built by `uv sync` with the pip CUDA toolkit, and rendering uses the same `gsplat` build as AnySplat.
+
 ### 8. Per-Module Precision Sweep
 
-`tools/sweep.py` quantizes one part of a model at a time (everything else stays FP32) at fp16, fp8 and int8, and records PSNR / LPIPS / JOD (vs. ground truth and vs. the FP32 renders), encode / render wall time, peak VRAM, and the target's weight bytes vs. peak activation memory. Targets are the encoder's modules that hold `nn.Linear`s, split down to `--target-depth` levels (default 3; raise it for per-layer targets), plus `cost_volume`, `all_linear` and `all`. List them first:
+`tools/sweep.py` quantizes one part of a model at a time (everything else stays FP32) at fp16, fp8 and int8, and records PSNR / LPIPS / JOD (vs. ground truth and vs. the FP32 renders), encode / render wall time, peak VRAM, and the target's weight bytes vs. peak activation memory. Targets are the encoder's modules that hold `nn.Linear`s, split down to `--target-depth` levels (default 3; raise it for per-layer targets), plus `cost_volume` / `cost_volume_unchunked` (the cost volume computed 16 depth candidates at a time, or all at once; both also run at fp32 through the same code, so precision and chunking can be told apart), `fp32_repeat` (the unmodified model again, to measure run-to-run noise), `all_linear` and `all`. ReSplat uses a named target list instead, including `recurrent` (the whole refinement network). List them first:
 
 ```bash
 uv run python tools/sweep.py --model depthsplat --experiment re10k \
@@ -279,7 +296,7 @@ uv run python tools/outliers.py --model mvsplat --experiment re10k \
   --num-scenes 10 --include-conv --out-dir outputs/outliers/mvsplat
 ```
 
-On Burst, `tools/burst/sweep.sbatch` runs both for one model (`MODEL=mvsplat|depthsplat|anysplat`).
+On Burst, `tools/burst/sweep.sbatch` runs both for one model (`MODEL=mvsplat|depthsplat|anysplat|resplat`); `tools/burst/sweep_anysplat_determinism.sbatch` repeats AnySplat's FP32 run, with and without PyTorch's deterministic algorithms.
 
 ## Writing Quantization Configs
 
@@ -336,3 +353,9 @@ Changes made to the vendored AnySplat code (upstream commit `5f5e208`):
 - `src/model/encoder/anysplat.py`: `torch_scatter.scatter_add` / `scatter_max` replaced with native `index_add_` / `scatter_reduce_` (no `torch_scatter` wheels for this torch / CUDA).
 - `src/model/encoder/heads/head_modules.py`: the `xformers` import is optional (its attention paths are unused by AnySplat).
 - Demo-only media (`examples/video/`, `assets/demo_gradio.gif`) is not vendored.
+
+Changes made to the vendored ReSplat code (upstream commit `cae7ddc`):
+
+- `src/model/encoder/unimatch/mv_unimatch.py`: the cost-volume precision / chunking switch (`cost_volume_quant`, `cost_volume_chunk`) ported from our DepthSplat copy.
+- `src/model/encoder/pointops/setup.py`: builds with the pip CUDA 13.4 toolkit and no longer imports `distutils`.
+- `config/experiment/re10k_view2.yaml` and `pyproject.toml` added.

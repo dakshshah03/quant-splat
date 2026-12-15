@@ -14,11 +14,17 @@ members = [
     "depthsplat",
     "mvsplat",
     "quant-splat",
+    "resplat",
 ]
 
 [[manifest.dependency-metadata]]
 name = "diff-gaussian-rasterization"
 version = "0.0.0"
+
+[[manifest.dependency-metadata]]
+name = "pointops"
+version = "1.0"
+requires-dist = ["torch", "numpy"]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -2262,6 +2268,21 @@ wheels = [
 ]
 
 [[package]]
+name = "pointops"
+version = "1.0"
+source = { directory = "src/models/resplat/src/model/encoder/pointops" }
+dependencies = [
+    { name = "numpy" },
+    { name = "torch" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy" },
+    { name = "torch" },
+]
+
+[[package]]
 name = "proglog"
 version = "0.1.12"
 source = { registry = "https://pypi.org/simple" }
@@ -2553,6 +2574,7 @@ dependencies = [
     { name = "depthsplat" },
     { name = "mvsplat" },
     { name = "pyyaml" },
+    { name = "resplat" },
     { name = "torch" },
     { name = "torchao" },
     { name = "torchvision" },
@@ -2565,6 +2587,7 @@ requires-dist = [
     { name = "depthsplat", virtual = "src/models/depthsplat" },
     { name = "mvsplat", virtual = "src/models/mvsplat" },
     { name = "pyyaml", specifier = ">=6" },
+    { name = "resplat", virtual = "src/models/resplat" },
     { name = "torch", specifier = ">=2.14.0", index = "https://download.pytorch.org/whl/cu134" },
     { name = "torchao", specifier = ">=0.18.0" },
     { name = "torchvision", specifier = ">=0.24.0", index = "https://download.pytorch.org/whl/cu134" },
@@ -2583,6 +2606,67 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", hash = "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0", size = 73075, upload-time = "2026-05-14T19:25:26.443Z" },
+]
+
+[[package]]
+name = "resplat"
+version = "0.1.0"
+source = { virtual = "src/models/resplat" }
+dependencies = [
+    { name = "beartype" },
+    { name = "colorama" },
+    { name = "colorspacious" },
+    { name = "dacite" },
+    { name = "e3nn" },
+    { name = "einops" },
+    { name = "gsplat" },
+    { name = "hydra-core" },
+    { name = "jaxtyping" },
+    { name = "lpips" },
+    { name = "matplotlib" },
+    { name = "moviepy" },
+    { name = "numpy" },
+    { name = "opencv-python-headless" },
+    { name = "pillow" },
+    { name = "plyfile" },
+    { name = "pointops" },
+    { name = "pytorch-lightning" },
+    { name = "scikit-image" },
+    { name = "scipy" },
+    { name = "sk-video" },
+    { name = "torch" },
+    { name = "torchvision" },
+    { name = "tqdm" },
+    { name = "wandb" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "beartype" },
+    { name = "colorama" },
+    { name = "colorspacious" },
+    { name = "dacite" },
+    { name = "e3nn" },
+    { name = "einops" },
+    { name = "gsplat", specifier = "==1.5.3" },
+    { name = "hydra-core" },
+    { name = "jaxtyping" },
+    { name = "lpips" },
+    { name = "matplotlib" },
+    { name = "moviepy" },
+    { name = "numpy" },
+    { name = "opencv-python-headless", specifier = ">=4.13.0.90,<5" },
+    { name = "pillow" },
+    { name = "plyfile" },
+    { name = "pointops", directory = "src/models/resplat/src/model/encoder/pointops" },
+    { name = "pytorch-lightning" },
+    { name = "scikit-image" },
+    { name = "scipy" },
+    { name = "sk-video" },
+    { name = "torch", specifier = ">=2.14.0", index = "https://download.pytorch.org/whl/cu134" },
+    { name = "torchvision", specifier = ">=0.24.0", index = "https://download.pytorch.org/whl/cu134" },
+    { name = "tqdm" },
+    { name = "wandb" },
 ]
 
 [[package]]

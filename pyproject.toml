@@ -15,11 +15,12 @@ dependencies = [
     "mvsplat",
     "depthsplat",
     "anysplat",
+    "resplat",
     "cvvdp>=0.5.7",
 ]
 
 [tool.uv.workspace]
-members = ["src/models/mvsplat", "src/models/depthsplat", "src/models/anysplat"]
+members = ["src/models/mvsplat", "src/models/depthsplat", "src/models/anysplat", "src/models/resplat"]
 
 # The rasterizer's setup.py imports torch without declaring a build dependency.
 # Workspace settings are read from this file, not from the member.
@@ -41,6 +42,17 @@ extra-build-dependencies = { "diff-gaussian-rasterization" = [
     "nvidia-nvvm==13.4.*",
     "nvidia-cuda-runtime==13.4.*",
     "nvidia-cuda-cccl>=13.3",
+], "pointops" = [
+    { requirement = "torch", match-runtime = true },
+    "setuptools>=77",
+    "wheel",
+    "ninja",
+    "numpy",
+    "nvidia-cuda-nvcc==13.4.*",
+    "nvidia-cuda-crt==13.4.*",
+    "nvidia-nvvm==13.4.*",
+    "nvidia-cuda-runtime==13.4.*",
+    "nvidia-cuda-cccl>=13.3",
 ] }
 
 # match-runtime needs the package's metadata without building it first.
@@ -49,6 +61,12 @@ extra-build-dependencies = { "diff-gaussian-rasterization" = [
 name = "diff-gaussian-rasterization"
 version = "0.0.0"
 requires-dist = []
+
+# ReSplat's kNN CUDA extension (src/models/resplat/src/model/encoder/pointops).
+[[tool.uv.dependency-metadata]]
+name = "pointops"
+version = "1.0"
+requires-dist = ["torch", "numpy"]
 
 # cu134 matches both the CUDA 13.4 build toolkit above and the driver's CUDA version.
 [[tool.uv.index]]
@@ -62,3 +80,4 @@ torchvision = { index = "pytorch-cu134" }
 mvsplat = { workspace = true }
 depthsplat = { workspace = true }
 anysplat = { workspace = true }
+resplat = { workspace = true }

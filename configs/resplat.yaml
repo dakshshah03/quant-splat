@@ -1,0 +1,33 @@
+# Mixed-precision PTQ for ReSplat (resplat-base-re10k-256x256-view2) on RealEstate10K.
+#
+# Same layout as configs/depthsplat.yaml (see src/quant_tree.py). Check what an
+# entry covers with:
+#   python src/config.py configs/resplat.yaml --weights <checkpoint>
+#
+# The initial model is DepthSplat-like: the multi-view transformer projections and
+# the DINOv2 ViT-B block linears are W8A8, as in configs/depthsplat.yaml. The point
+# transformer that predicts the initial Gaussians, the Gaussian heads and the
+# recurrent refinement network (update_*) stay FP32.
+
+model_name: resplat
+experiment_name: resplat_re10k_view2_mixed_backbone_w8a8
+# Optional cost-volume activation quantization: null (fp32), fp16, bf16, int8, or fp8 (simulated).
+cost_volume_quantization: null
+
+quantization:
+  encoder:
+    depth_predictor:
+      transformer: &w8a8
+        _type: Int8DynamicActivationInt8WeightConfig
+        _version: 2
+        _data: {}
+      pretrained:
+        patch_embed: null
+        blocks: *w8a8
+    proj: null
+    pt: null
+    gaussian_head: null
+    update_rgb_error_proj: null
+    update_error_attn: null
+    update_module: null
+    update_head: null

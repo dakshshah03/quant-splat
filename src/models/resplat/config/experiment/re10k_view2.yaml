@@ -1,0 +1,56 @@
+# @package _global_
+
+# quant-splat: evaluation of resplat-base-re10k-256x256-view2-b90d1b53.pth, matching the
+# "eval on re10k" command in scripts/re10k_view2_256x256_base_refine.sh, with mixed
+# precision turned off so the baseline is a real FP32 run like the other models'.
+
+defaults:
+  - override /dataset: re10k
+  - override /model/encoder: resplat
+  # Losses are training-only; the LPIPS loss would load VGG weights from disk.
+  - override /loss: [mse]
+
+wandb:
+  name: re10k_view2
+  tags: [re10k, 256x256]
+
+data_loader:
+  train:
+    batch_size: 14
+
+trainer:
+  max_steps: 300_001
+  num_nodes: 1
+
+model:
+  encoder:
+    num_depth_candidates: 128
+    latent_downsample: 2
+    fixed_latent_size: false
+    init_gaussian_multiple: 4
+    num_refine: 2
+    refine_same_num_points: true
+    use_amp: false
+    pt_head_amp: false
+    pt_update_amp: false
+
+dataset: 
+  image_shape: [256, 256]
+  roots: [datasets/re10k]
+  near: 0.01
+  far: 100.
+  baseline_scale_bounds: false
+  make_baseline_1: false
+  train_times_per_scene: 1
+  highres: false
+  scannet: false
+  tartanair: false
+  load_depth: false
+  pose_align_first_view: false
+  scale_extrinsics: 1.
+  load_remain_context: false
+  pose_align_middle_view: true
+
+test:
+  eval_time_skip_steps: 5
+  compute_scores: true

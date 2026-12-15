@@ -12,7 +12,7 @@ set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"
 export NUM_SCENES=1 OUTLIER_SCENES=1 OUT_ROOT=outputs/smoke
 failed=""
-for m in mvsplat depthsplat anysplat; do
+for m in mvsplat depthsplat anysplat resplat; do
   echo "######## $m"
   MODEL=$m bash tools/burst/sweep.sbatch || failed="$failed $m"
 done
