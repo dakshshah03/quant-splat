@@ -23,7 +23,7 @@ dependencies = [
     "dacite",
     "gsplat>=1.4",
     "scipy",
-    "opencv-python>=4.13.0.90,<5",
+    "opencv-python-headless>=4.13.0.90,<5",
     "pillow",
     "matplotlib",
     "colorspacious",
@@ -45,10 +45,10 @@ dependencies = [
 package = false
 
 [[tool.uv.index]]
-name = "pytorch-cu132"
-url = "https://download.pytorch.org/whl/cu132"
+name = "pytorch-cu134"
+url = "https://download.pytorch.org/whl/cu134"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu132" }
-torchvision = { index = "pytorch-cu132" }
+torch = { index = "pytorch-cu134" }
+torchvision = { index = "pytorch-cu134" }
