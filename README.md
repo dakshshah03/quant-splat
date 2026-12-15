@@ -30,14 +30,14 @@ quant-splat/
 │       └── anysplat/      # AnySplat checkout (uv workspace member)
 ├── tests/                 # Unit tests (quantization tree, metrics)
 ├── outputs/               # Saved evaluation JSON reports
-└── pyproject.toml         # uv workspace and PyTorch CUDA 13.2 dependency config
+└── pyproject.toml         # uv workspace and PyTorch CUDA 13.4 dependency config
 ```
 
 ## Prerequisites
 
 - **Python**: 3.12+ (see `.python-version`)
 - **Package manager**: [uv](https://docs.astral.sh/uv/)
-- **Hardware**: NVIDIA GPU with CUDA support (`pyproject.toml` is configured for PyTorch CUDA 13.2 wheels)
+- **Hardware**: NVIDIA GPU with CUDA support (`pyproject.toml` is configured for PyTorch CUDA 13.4 wheels)
 
 ## Setup
 
@@ -252,6 +252,35 @@ uv run python src/evaluate.py \
 
 `docs/anysplat_quantization.md` covers where AnySplat's memory goes and which quantization choices pay off.
 
+### 8. Per-Module Precision Sweep
+
+`tools/sweep.py` quantizes one part of a model at a time (everything else stays FP32) at fp16, fp8 and int8, and records PSNR / LPIPS / JOD (vs. ground truth and vs. the FP32 renders), encode / render wall time, peak VRAM, and the target's weight bytes vs. peak activation memory. Targets are the encoder's modules that hold `nn.Linear`s, split down to `--target-depth` levels (default 3; raise it for per-layer targets), plus `cost_volume`, `all_linear` and `all`. List them first:
+
+```bash
+uv run python tools/sweep.py --model depthsplat --experiment re10k \
+  --weights src/models/depthsplat/pretrained/depthsplat-gs-small-re10k-256x256-view2-cfeab6b1.pth \
+  --out-dir outputs/sweeps/depthsplat --list-targets
+```
+
+Drop `--list-targets` to run. One JSON per run lands in `--out-dir`, combined into `summary.csv`; finished runs are skipped on a rerun. fp8 uses torchao's float8 kernels on GPUs with FP8 tensor cores (compute capability 8.9+) and is simulated elsewhere, e.g. on A100 (`applied_precision: fp8_sim`): its accuracy numbers are real, its VRAM and wall time are not. The cost volume also accepts `fp8` (simulated) in configs.
+
+### 9. Massive Activations and Channel-Wise Outliers
+
+`tools/outliers.py` hooks every Linear (and with `--include-conv`, Conv2d) input of the FP32 model and flags, per activation matrix A (tokens x channels):
+
+- massive activations: `|A_ij| > 300 * mean(|A|)` and `|A_ij| > 50`
+- channel-wise outliers: `|mean(A_i)| > 3 * std(A) + mean(|A|)` and `std(A_i) < 0.6`
+
+Thresholds are flags (`--massive-eta`, `--massive-gamma`, `--channel-eta`, `--channel-beta`; `--signed` drops the absolute values). It writes `outliers.json`, `outliers.csv` and 3D |A| plots of the worst layers:
+
+```bash
+uv run python tools/outliers.py --model mvsplat --experiment re10k \
+  --weights src/models/mvsplat/checkpoints/re10k.ckpt \
+  --num-scenes 10 --include-conv --out-dir outputs/outliers/mvsplat
+```
+
+On Burst, `tools/burst/sweep.sbatch` runs both for one model (`MODEL=mvsplat|depthsplat|anysplat`).
+
 ## Writing Quantization Configs
 
 Experiment configs live in `configs/` and require three fields (plus an optional fourth field for cost-volume quantization):
@@ -259,7 +288,7 @@ Experiment configs live in `configs/` and require three fields (plus an optional
 ```yaml
 model_name: mvsplat
 experiment_name: mvsplat_re10k_mixed_backbone_w8a8
-cost_volume_quantization: null  # optional: null (fp32), fp16, bf16, or int8
+cost_volume_quantization: null  # optional: null (fp32), fp16, bf16, int8, or fp8 (simulated)
 
 quantization:
   encoder:
