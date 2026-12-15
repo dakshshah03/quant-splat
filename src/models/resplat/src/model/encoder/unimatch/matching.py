@@ -78,7 +78,7 @@ def warp_with_pose_depth_candidates(
     with torch.backends.cudnn.flags(enabled=not grid_sample_disable_cudnn):
         warped_feature = F.grid_sample(
             feature1,
-            grid.view(b, d * h, w, 2),
+            grid.to(feature1.dtype).view(b, d * h, w, 2),  # quant-splat: fp16 cost-volume path
             mode="bilinear",
             padding_mode="zeros",
             align_corners=True,
