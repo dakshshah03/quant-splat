@@ -60,7 +60,8 @@ def export_ply(
         torch.zeros_like(means).detach().cpu().numpy(),
         f_dc.detach().cpu().contiguous().numpy(),
         f_rest.detach().cpu().contiguous().numpy(),
-        opacities[..., None].detach().cpu().numpy(),
+        # Standard 3DGS .ply stores logit(opacity); viewers apply a sigmoid on load.
+        torch.logit(opacities[..., None], eps=1e-6).detach().cpu().numpy(),
         scales.log().detach().cpu().numpy(),
         rotations,
     ]
