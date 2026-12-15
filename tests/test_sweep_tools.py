@@ -306,3 +306,16 @@ def test_target_groups_expand_to_member_linears():
     # all_linear over overlapping targets counts each Linear once
     all_fqns, _ = expand_target(model, ALL_LINEAR, [*targets, "both"], groups)
     assert len(all_fqns) == len(set(all_fqns))
+
+
+def test_int8_unaligned_linears_are_simulated_on_device():
+    from precision import FakeInt8Linear, apply_precision
+
+    model = nn.Sequential(nn.Linear(16, 16), nn.Linear(16, 9))
+    x = torch.randn(4, 16)
+    ref = model(x)
+    applied = apply_precision(model, ["1"], "int8")
+    assert applied == "int8 (1/1 simulated)"
+    assert isinstance(model[1], FakeInt8Linear)
+    out = model(x)
+    assert out.shape == ref.shape and torch.allclose(out, ref, atol=0.05)

@@ -4,7 +4,12 @@ The sweep (``tools/sweep.py``) quantizes one part of a model at a time, so it
 needs the same three precisions for any set of Linear FQNs:
 
 * ``int8``  W8A8 through torchao ``Int8DynamicActivationInt8WeightConfig``
-  (per-row weight scales, dynamic per-token activation scales).
+  (per-row weight scales, dynamic per-token activation scales). torchao runs
+  the int8 matmul of a Linear whose in- or out-features are not a multiple of 8
+  on the CPU (``safe_int_mm``'s fallback), which is exact but very slow on large
+  inputs, so those Linears get ``FakeInt8Linear`` instead: the same rounding,
+  computed on the GPU in the original dtype. ``applied_precision`` then reads
+  ``int8 (k/n simulated)``.
 * ``fp8``   W8A8 in float8_e4m3fn. On GPUs with FP8 tensor cores (compute
   capability 8.9+, e.g. L4, L40S, H100) this is torchao
   ``Float8DynamicActivationFloat8WeightConfig`` with per-row scales, which
@@ -32,6 +37,7 @@ __all__ = [
     "LINEAR_PRECISIONS",
     "apply_precision",
     "fp8_native_supported",
+    "int8_kernel_supported",
     "linear_fqns",
     "resolve_fp8_mode",
     "tensor_nbytes",
@@ -96,8 +102,13 @@ def apply_precision(
     if precision == "int8":
         from torchao.quantization import Int8DynamicActivationInt8WeightConfig
 
-        _torchao(model, fqns, Int8DynamicActivationInt8WeightConfig(version=2))
-        return "int8"
+        unaligned = [f for f in fqns if not int8_kernel_supported(model.get_submodule(f))]
+        aligned = [f for f in fqns if f not in set(unaligned)]
+        for fqn in unaligned:
+            _set_child(model, fqn, FakeInt8Linear.from_linear(model.get_submodule(fqn)))
+        if aligned:
+            _torchao(model, aligned, Int8DynamicActivationInt8WeightConfig(version=2))
+        return f"int8 ({len(unaligned)}/{len(fqns)} simulated)" if unaligned else "int8"
     if precision == "fp8":
         mode = resolve_fp8_mode(fp8_mode)
         if mode == "fp8_sim":
@@ -147,6 +158,34 @@ def _fp8_round(x: torch.Tensor, dim: int) -> torch.Tensor:
     fp8_max = torch.finfo(_FP8).max
     scale = x.abs().amax(dim=dim, keepdim=True).float().clamp(min=1e-12) / fp8_max
     return ((x.float() / scale).to(_FP8).float() * scale).to(x.dtype)
+
+
+def int8_kernel_supported(linear: nn.Linear) -> bool:
+    """Whether torchao's int8 matmul runs on the GPU for this Linear (both dims multiples of 8)."""
+    return linear.in_features % 8 == 0 and linear.out_features % 8 == 0
+
+
+def _int8_round(x: torch.Tensor, dim: int) -> torch.Tensor:
+    """Round ``x`` to symmetric int8 with one absmax scale per slice along ``dim``."""
+    scale = x.abs().amax(dim=dim, keepdim=True).float().clamp(min=1e-12) / 127.0
+    return ((x.float() / scale).round().clamp(-127, 127) * scale).to(x.dtype)
+
+
+class FakeInt8Linear(nn.Linear):
+    """``nn.Linear`` whose weight (per output row) and input (per token) are rounded to int8."""
+
+    @classmethod
+    def from_linear(cls, linear: nn.Linear) -> "FakeInt8Linear":
+        new = cls.__new__(cls)
+        nn.Module.__init__(new)
+        new.in_features, new.out_features = linear.in_features, linear.out_features
+        with torch.no_grad():
+            new.weight = nn.Parameter(_int8_round(linear.weight.detach(), dim=1), requires_grad=False)
+        new.bias = linear.bias
+        return new
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return F.linear(_int8_round(x, dim=-1), self.weight, self.bias)
 
 
 class FakeFp8Linear(nn.Linear):
