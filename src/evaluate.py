@@ -335,7 +335,13 @@ def run_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> d
         ]
     if export_splat:
         assert visualization_dump is not None
-        if "scales" not in visualization_dump or "rotations" not in visualization_dump:
+        # ReSplat's Gaussians carry their own scales and rotations (after refinement);
+        # MVSplat and DepthSplat only report them through visualization_dump.
+        if getattr(gaussians, "scales", None) is not None and getattr(gaussians, "rotations", None) is not None:
+            scales, rotations = gaussians.scales[0], gaussians.rotations[0]
+        elif "scales" in visualization_dump and "rotations" in visualization_dump:
+            scales, rotations = visualization_dump["scales"][0], visualization_dump["rotations"][0]
+        else:
             raise SystemExit(
                 f"Cannot export splats: {type(model.encoder).__name__} did not "
                 "populate scales and rotations in visualization_dump."
@@ -343,8 +349,8 @@ def run_scene(model: nn.Module, batch: dict, *, export_splat: bool = False) -> d
         result["splat"] = (
             context["extrinsics"][0, 0],
             gaussians.means[0],
-            visualization_dump["scales"][0],
-            visualization_dump["rotations"][0],
+            scales,
+            rotations,
             gaussians.harmonics[0],
             gaussians.opacities[0],
         )
