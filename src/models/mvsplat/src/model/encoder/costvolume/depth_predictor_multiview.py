@@ -130,11 +130,21 @@ def _quantized_cost_volume_correlation(
     pose: torch.Tensor,
     depths: torch.Tensor,
     mode: str,
-    chunk_size: int = 16,
+    chunk_size: int | None = 16,
 ) -> torch.Tensor:
-    """Compute cost-volume correlation in fp16, bf16, or dynamic int8, chunked over depth."""
+    """Compute cost-volume correlation in fp32, fp16, bf16, dynamic int8, or simulated fp8.
+
+    The depth candidates are processed ``chunk_size`` at a time (``None`` or 0:
+    all at once). ``fp32`` is the same math as the model's original path, so
+    precision and chunking can be measured separately.
+
+    int8 and fp8 round the features (and the warped target features) through
+    int8 / float8_e4m3fn with a per-tensor scale and accumulate in fp32.
+    grid_sample has no int8 or fp8 kernel, so the warp itself runs in fp16.
+    """
     b, c, h, w = tgt_features.shape
     d = depths.shape[1]
+    chunk_size = chunk_size or d
 
     if mode == "int8":
         ref_scale = ref_features.abs().amax().clamp(min=1e-8) / 127.0
@@ -142,8 +152,15 @@ def _quantized_cost_volume_correlation(
         ref_q = rearrange((ref_features / ref_scale).round().clamp(-127, 127).to(torch.int8), "n c h w -> (n h w) 1 c").float()
         tgt_w = (tgt_features / tgt_scale).round().clamp(-127, 127).to(torch.int8).to(torch.float16)
         scale = (ref_scale * tgt_scale) / (c**0.5)
-    elif mode in ("fp16", "bf16"):
-        dtype = torch.float16 if mode == "fp16" else torch.bfloat16
+    elif mode == "fp8":
+        fp8_max = torch.finfo(torch.float8_e4m3fn).max
+        ref_scale = ref_features.abs().amax().clamp(min=1e-8) / fp8_max
+        tgt_scale = tgt_features.abs().amax().clamp(min=1e-8) / fp8_max
+        ref_q = rearrange((ref_features / ref_scale).to(torch.float8_e4m3fn), "n c h w -> (n h w) 1 c").float()
+        tgt_w = (tgt_features / tgt_scale).to(torch.float8_e4m3fn).to(torch.float16)
+        scale = (ref_scale * tgt_scale) / (c**0.5)
+    elif mode in ("fp32", "fp16", "bf16"):
+        dtype = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}[mode]
         ref_q = rearrange(ref_features.to(dtype), "n c h w -> (n h w) 1 c")
         tgt_w = tgt_features.to(dtype)
         scale = 1.0 / (c**0.5)
@@ -163,6 +180,9 @@ def _quantized_cost_volume_correlation(
         if mode == "int8":
             warped_int8 = warped.round().clamp(-127, 127).to(torch.int8)
             k = rearrange(warped_int8, "n c dc h w -> (n h w) c dc").float()
+            chunk = torch.bmm(ref_q, k)
+        elif mode == "fp8":
+            k = rearrange(warped.to(torch.float8_e4m3fn), "n c dc h w -> (n h w) c dc").float()
             chunk = torch.bmm(ref_q, k)
         else:
             k = rearrange(warped, "n c dc h w -> (n h w) c dc")
@@ -207,6 +227,8 @@ class DepthPredictorMultiView(nn.Module):
         # Table 3: w/o U-Net
         self.wo_cost_volume_refine = wo_cost_volume_refine
         self.cost_volume_quant = None
+        # Depth candidates per chunk on the cost_volume_quant path; None or 0 = all at once.
+        self.cost_volume_chunk = 16
 
         # Cost volume refinement: 2D U-Net
         input_channels = feature_channels if wo_cost_volume else (num_depth_candidates + feature_channels)
@@ -355,6 +377,7 @@ class DepthPredictorMultiView(nn.Module):
                         pose_curr,
                         depths_curr,
                         mode=self.cost_volume_quant,
+                        chunk_size=self.cost_volume_chunk,
                     )
                 else:
                     # sample feat01 from feat10 via camera projection

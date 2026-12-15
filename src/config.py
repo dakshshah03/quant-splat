@@ -44,7 +44,7 @@ DEFAULT_CONFIG_PATH = PROJECT_ROOT / "configs" / "mvsplat.yaml"
 _REQUIRED_FIELDS = ("model_name", "experiment_name", "quantization")
 _OPTIONAL_FIELDS = ("cost_volume_quantization",)
 _FIELDS = _REQUIRED_FIELDS + _OPTIONAL_FIELDS
-_COST_VOLUME_MODES = ("fp16", "bf16", "int8")
+_COST_VOLUME_MODES = ("fp32", "fp16", "bf16", "int8", "fp8")
 
 
 class ConfigError(ValueError):
@@ -104,7 +104,7 @@ def load_config(path: str | Path | None = None) -> ExperimentConfig:
 
 
 def parse_cost_volume_quantization(raw: Any) -> str | None:
-    """Validate optional ``cost_volume_quantization`` mode (fp16, bf16, int8, or null)."""
+    """Validate optional ``cost_volume_quantization`` mode (fp32, fp16, bf16, int8, fp8, or null)."""
     if raw is None:
         return None
     if not isinstance(raw, str) or raw.lower() not in _COST_VOLUME_MODES:

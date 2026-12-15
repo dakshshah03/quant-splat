@@ -214,6 +214,8 @@ class MultiViewUniMatch(nn.Module):
 
         self.grid_sample_disable_cudnn = grid_sample_disable_cudnn
         self.cost_volume_quant = None
+        # Depth candidates per chunk on the cost_volume_quant path; None or 0 = all at once.
+        self.cost_volume_chunk = 16
 
     def normalize_images(self, images):
         """Normalize image to match the pretrained UniMatch model.
@@ -501,6 +503,7 @@ class MultiViewUniMatch(nn.Module):
                     pose_curr,
                     1.0 / depth_candidates_curr,
                     mode=self.cost_volume_quant,
+                    chunk_size=self.cost_volume_chunk,
                     grid_sample_disable_cudnn=self.grid_sample_disable_cudnn,
                 )
             else:
@@ -608,11 +611,21 @@ def _quantized_cost_volume_correlation(
     depths: torch.Tensor,
     mode: str,
     grid_sample_disable_cudnn: bool = False,
-    chunk_size: int = 16,
+    chunk_size: int | None = 16,
 ) -> torch.Tensor:
-    """Compute cost-volume correlation in fp16, bf16, or dynamic int8, chunked over depth."""
+    """Compute cost-volume correlation in fp32, fp16, bf16, dynamic int8, or simulated fp8.
+
+    The depth candidates are processed ``chunk_size`` at a time (``None`` or 0:
+    all at once). ``fp32`` is the same math as the model's original path, so
+    precision and chunking can be measured separately.
+
+    int8 and fp8 round the features (and the warped target features) through
+    int8 / float8_e4m3fn with a per-tensor scale and accumulate in fp32.
+    grid_sample has no int8 or fp8 kernel, so the warp itself runs in fp16.
+    """
     b_new, v_other, c, h, w = tgt_features.shape
     d = depths.shape[1]
+    chunk_size = chunk_size or d
     tgt_flat = rearrange(tgt_features, "b v ... -> (b v) ...")
     intr_flat = rearrange(intrinsics_input, "b v ... -> (b v) ...")
     pose_flat = rearrange(pose_curr, "b v ... -> (b v) ...")
@@ -625,8 +638,15 @@ def _quantized_cost_volume_correlation(
         ref_q = rearrange((ref_flat / ref_scale).round().clamp(-127, 127).to(torch.int8), "n c h w -> (n h w) 1 c").float()
         tgt_w = (tgt_flat / tgt_scale).round().clamp(-127, 127).to(torch.int8).to(torch.float16)
         scale = (ref_scale * tgt_scale) / (c**0.5)
-    elif mode in ("fp16", "bf16"):
-        dtype = torch.float16 if mode == "fp16" else torch.bfloat16
+    elif mode == "fp8":
+        fp8_max = torch.finfo(torch.float8_e4m3fn).max
+        ref_scale = ref_flat.abs().amax().clamp(min=1e-8) / fp8_max
+        tgt_scale = tgt_flat.abs().amax().clamp(min=1e-8) / fp8_max
+        ref_q = rearrange((ref_flat / ref_scale).to(torch.float8_e4m3fn), "n c h w -> (n h w) 1 c").float()
+        tgt_w = (tgt_flat / tgt_scale).to(torch.float8_e4m3fn).to(torch.float16)
+        scale = (ref_scale * tgt_scale) / (c**0.5)
+    elif mode in ("fp32", "fp16", "bf16"):
+        dtype = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}[mode]
         ref_q = rearrange(ref_flat.to(dtype), "n c h w -> (n h w) 1 c")
         tgt_w = tgt_flat.to(dtype)
         scale = 1.0 / (c**0.5)
@@ -646,6 +666,9 @@ def _quantized_cost_volume_correlation(
         if mode == "int8":
             warped_int8 = warped.round().clamp(-127, 127).to(torch.int8)
             k = rearrange(warped_int8, "n c dc h w -> (n h w) c dc").float()
+            chunk = torch.bmm(ref_q, k)
+        elif mode == "fp8":
+            k = rearrange(warped.to(torch.float8_e4m3fn), "n c dc h w -> (n h w) c dc").float()
             chunk = torch.bmm(ref_q, k)
         else:
             k = rearrange(warped, "n c dc h w -> (n h w) c dc")

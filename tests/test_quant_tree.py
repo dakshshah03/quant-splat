@@ -202,8 +202,9 @@ def test_cost_volume_quantization_parsing():
     assert parse_cost_volume_quantization(None) is None
     assert parse_cost_volume_quantization("INT8") == "int8"
     assert parse_cost_volume_quantization("bf16") == "bf16"
+    assert parse_cost_volume_quantization("fp8") == "fp8"
     with pytest.raises(ConfigError, match="cost_volume_quantization"):
-        parse_cost_volume_quantization("fp8")
+        parse_cost_volume_quantization("int4")
 
 
 def test_quantize_applies_nested_config_and_cost_volume():
