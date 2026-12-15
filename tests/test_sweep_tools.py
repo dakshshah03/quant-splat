@@ -31,6 +31,7 @@ from sweep import (  # noqa: E402
     ALL_LINEAR,
     COST_VOLUME,
     COST_VOLUME_UNCHUNKED,
+    FP32_REPEAT,
     cost_volume_module,
     discover_targets,
     expand_target,
@@ -115,6 +116,7 @@ def test_expand_target_and_cost_volume():
     assert cost_volume_module(model) == "encoder.depth_predictor"
     assert expand_target(model, COST_VOLUME, targets) == ([], True)
     assert expand_target(model, COST_VOLUME_UNCHUNKED, targets) == ([], True)
+    assert expand_target(model, FP32_REPEAT, targets) == ([], False)
     fqns, cv = expand_target(model, ALL_LINEAR, targets)
     assert sorted(fqns) == all_linears(model) and cv is False
     assert expand_target(model, ALL, targets)[1] is True
@@ -292,3 +294,15 @@ def test_called_modules_expands_containers():
     layers = model.encoder.depth_predictor.transformer.layers
     assert _called_modules(layers) == list(layers)
     assert _called_modules(model.encoder.head) == [model.encoder.head]
+
+
+def test_target_groups_expand_to_member_linears():
+    model = Toy()
+    targets = discover_targets(model, depth=3)
+    groups = {"both": targets[:2]}
+    fqns, cv = expand_target(model, "both", targets, groups)
+    expected = [f for t in targets[:2] for f in expand_target(model, t, targets)[0]]
+    assert fqns == expected and not cv
+    # all_linear over overlapping targets counts each Linear once
+    all_fqns, _ = expand_target(model, ALL_LINEAR, [*targets, "both"], groups)
+    assert len(all_fqns) == len(set(all_fqns))
