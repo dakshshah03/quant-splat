@@ -1,0 +1,13 @@
+{
+  "targets": [
+    "encoder.backbone.transformer",
+    "cost_volume",
+    "all_linear",
+    "all"
+  ],
+  "module_targets": [
+    "encoder.backbone.transformer"
+  ],
+  "cost_volume_module": "encoder.depth_predictor",
+  "target_depth": 3
+}

@@ -1,0 +1,11 @@
+{
+  "targets": [
+    "fp32_repeat",
+    "encoder.aggregator.frame_blocks"
+  ],
+  "module_targets": [
+    "encoder.aggregator.frame_blocks"
+  ],
+  "cost_volume_module": null,
+  "target_depth": 3
+}

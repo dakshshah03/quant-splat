@@ -1,0 +1,371 @@
+layer,kind,channels,calls,massive_count,calls_with_massive,top_massive_channels,max_abs,max_ratio,mean_abs,outlier_channels,outlier_channel_ids
+encoder.aggregator.patch_embed.blocks.2.mlp.fc2,linear,4096,20,2081,20,1288 1554 1638 1727 1749 1886 1965 2288,126.00,1461.6,0.0866,2,3019 233
+encoder.aggregator.patch_embed.blocks.0.mlp.fc1,linear,1024,20,838,18,600 493 484,80.74,451.5,0.1907,0,
+encoder.aggregator.global_blocks.19.mlp.fc2,linear,4096,20,0,0,,1.95,191.1,0.0099,138,311 339 768 1024 1218 1313 1321 1386 1610 1787 1843 2126 2176 2254 2352 2386
+encoder.aggregator.global_blocks.20.mlp.fc2,linear,4096,20,0,0,,2.67,290.1,0.0092,97,6 51 105 123 179 289 653 796 913 1018 1083 1238 1342 1407 1516 1646
+encoder.aggregator.frame_blocks.20.mlp.fc2,linear,4096,20,0,0,,3.39,403.4,0.0082,95,27 53 115 339 341 375 424 425 457 767 769 799 973 1096 1112 1168
+encoder.aggregator.frame_blocks.21.mlp.fc2,linear,4096,20,0,0,,2.91,310.5,0.0090,83,950 1001 1115 1182 1256 1325 1423 1469 1497 1554 1899 1960 2300 2315 2861 2947
+encoder.aggregator.frame_blocks.22.mlp.fc2,linear,4096,20,0,0,,2.02,324.7,0.0060,77,214 455 544 607 754 825 1034 1255 1374 1399 1442 1457 1464 1520 1572 1600
+encoder.aggregator.global_blocks.21.mlp.fc2,linear,4096,20,0,0,,2.23,481.2,0.0051,63,96 165 256 399 416 537 596 672 883 889 1001 1594 1690 2420 2477 2627
+encoder.camera_head.trunk.1.mlp.fc2,linear,8192,80,0,0,,3.28,44.1,0.1242,63,5657 1401 5423 945 7889 1421 1540 4219 124 539 751 1196 3004 4517 5083 5209
+encoder.aggregator.frame_blocks.19.mlp.fc2,linear,4096,20,0,0,,7.06,934.7,0.0059,61,1539 2716 4068 1404 1742 1751 2278 2898 37 3488 437 739 1130 1492 2184 2721
+encoder.aggregator.frame_blocks.23.mlp.fc2,linear,4096,20,0,0,,1.62,135.0,0.0116,60,131 144 779 2179 2339 2358 2923 3612 3625 3631 3648 3965 4082 615 2249 2439
+encoder.camera_head.trunk.2.mlp.fc2,linear,8192,80,0,0,,6.66,47.1,0.1135,60,392 3464 4629 5254 5839 7097 7435 670 1079 2993 5407 6230 6612 6920 5097 2836
+encoder.camera_head.trunk.3.mlp.fc2,linear,8192,80,0,0,,5.39,89.3,0.0754,47,189 369 442 545 672 714 1100 1866 1924 1991 2223 2240 2290 2490 2654 2770
+encoder.aggregator.global_blocks.18.mlp.fc2,linear,4096,20,0,0,,3.83,334.7,0.0107,45,1908 1214 2013 2203 2915 3427 1583 1968 827 2271 1578 2623 3611 3893 2824 1140
+encoder.camera_head.pose_branch.fc1,linear,2048,80,0,0,,4.55,54.3,0.1334,43,7 555 923 951 1579 1644 14 1609 1776 126 495 1267 1941 2004 18 1150
+encoder.aggregator.global_blocks.22.mlp.fc2,linear,4096,20,0,0,,1.73,679.9,0.0024,40,807 994 1371 1464 1743 1828 1912 2030 2038 2200 2239 2327 2699 2953 2983 3082
+encoder.aggregator.global_blocks.0.mlp.fc2,linear,4096,20,0,0,,5.44,109.5,0.0492,38,250 259 580 716 966 1177 1430 1582 1660 1792 2137 2276 2376 2415 2436 2523
+encoder.aggregator.frame_blocks.0.mlp.fc2,linear,4096,20,0,0,,5.66,85.8,0.0671,35,121 156 255 620 770 966 1181 1430 1660 1694 1801 1926 2292 2978 3042 3127
+encoder.camera_head.trunk.3.mlp.fc1,linear,2048,80,0,0,,5.08,44.6,0.1765,27,1579 126 1609 7 1644 555 1321 951 1661 1882 495 1267 1150 542 1297 1418
+encoder.aggregator.frame_blocks.0.attn.proj,linear,1024,20,0,0,,0.89,15.2,0.0591,27,154 175 208 294 455 477 501 508 799 905 907 937 938 943 955 251
+encoder.aggregator.frame_blocks.18.mlp.fc2,linear,4096,20,0,0,,2.98,214.4,0.0134,26,1843 211 1335 135 3928 1368 1476 879 626 3556 1798 2066 2845 2862 2873 3578
+encoder.aggregator.patch_embed.blocks.23.mlp.fc2,linear,4096,20,0,0,,4.31,31.7,0.1352,23,6 420 504 519 659 1018 1196 1638 2059 2112 2646 2654 2888 3060 3398 3417
+encoder.camera_head.pose_branch.fc2,linear,1024,80,0,0,,3.81,112.3,0.0112,19,476 597 379 120 903 563 279 501 917 246 941 761 614 763 588 711
+encoder.gaussian_param_head.resize_layers.3,conv2d,1024,10,0,0,,3.11,14.5,0.2303,15,305 357 364 430 447 501 602 770 855 866 953 958 323 336 1010
+encoder.camera_head.trunk.1.mlp.fc1,linear,2048,80,0,0,,5.77,36.2,0.1871,14,126 174 177 495 1297 1579 1661 1267 1609 218 555 1776 205 1193
+encoder.aggregator.patch_embed.blocks.0.attn.proj,linear,1024,20,0,0,,7.62,41.5,0.1954,13,207 216 228 236 247 250 834 853 881 890 955 702 175
+encoder.camera_head.trunk.2.mlp.fc1,linear,2048,80,0,0,,6.72,39.6,0.2355,13,126 1579 1321 1150 1609 555 1661 218 1018 1308 399 271 1193
+encoder.depth_head.scratch.layer4_rn,conv2d,1024,10,0,0,,4.77,10.1,0.4712,13,65 203 632 712 821 881 373 591 671 789 587 834 572
+encoder.camera_head.poseLN_modulation.1,linear,2048,80,0,0,,0.15,9.6,0.0167,12,123 416 440 1041 1494 1945 655 609 847 1657 442 1743
+encoder.camera_head.trunk.2.attn.qkv,linear,2048,80,0,0,,4.98,42.2,0.1766,10,126 555 1579 1150 1609 1308 218 1950 1176 1228
+encoder.aggregator.global_blocks.23.mlp.fc2,linear,4096,20,0,0,,2.25,96.7,0.0234,9,710 2776 3014 3992 3521 2163 3077 87 1393
+encoder.camera_head.trunk.3.attn.proj,linear,2048,80,0,0,,5.96,31.7,0.2066,9,576 689 761 748 618 821 155 707 766
+encoder.aggregator.patch_embed.blocks.1.attn.proj,linear,1024,20,0,0,,4.41,27.4,0.1590,9,396 397 408 410 412 418 447 398 60
+encoder.aggregator.frame_blocks.15.mlp.fc2,linear,4096,20,0,0,,5.12,69.2,0.0730,8,310 2880 2215 2843 2701 1119 20 260
+encoder.camera_head.trunk.3.attn.qkv,linear,2048,80,0,0,,3.68,42.3,0.1484,8,1579 1150 555 126 1903 1604 1321 599
+encoder.aggregator.patch_embed.blocks.20.mlp.fc2,linear,4096,20,0,0,,5.91,224.8,0.0263,7,2501 2720 3149 1614 564 3201 432
+encoder.camera_head.trunk.0.attn.qkv,linear,2048,80,0,0,,8.14,135.7,0.0643,7,218 1609 1348 555 654 1579 405
+encoder.camera_head.trunk.0.mlp.fc1,linear,2048,80,0,0,,7.63,98.5,0.0874,7,218 1609 1348 555 654 1579 405
+encoder.camera_head.trunk.1.attn.qkv,linear,2048,80,0,0,,6.41,57.6,0.1092,7,218 555 1579 126 1193 1609 45
+encoder.aggregator.frame_blocks.20.mlp.fc1,linear,1024,20,0,0,,8.50,42.5,0.2062,7,126 149 346 597 378 188 664
+encoder.aggregator.frame_blocks.23.mlp.fc1,linear,1024,20,0,0,,5.64,41.6,0.1418,7,126 149 188 346 378 555 597
+encoder.aggregator.global_blocks.20.mlp.fc1,linear,1024,20,0,0,,8.49,37.0,0.2378,7,126 149 346 378 597 664 188
+encoder.aggregator.patch_embed.blocks.22.mlp.fc2,linear,4096,20,0,0,,9.25,238.6,0.0397,6,1572 1828 1942 2254 3539 3589
+encoder.aggregator.patch_embed.blocks.21.mlp.fc2,linear,4096,20,0,0,,5.09,106.6,0.0482,6,2976 0 378 1751 1072 3272
+encoder.aggregator.frame_blocks.0.attn.qkv,linear,1024,20,0,0,,2.81,83.2,0.0347,6,346 369 493 555 566 484
+encoder.aggregator.patch_embed.blocks.19.mlp.fc2,linear,4096,20,0,0,,6.06,81.4,0.0764,6,1460 2153 2431 3652 100 3704
+encoder.aggregator.global_blocks.15.mlp.fc2,linear,4096,20,0,0,,4.62,60.8,0.0764,6,2148 1987 2769 2880 3671 3046
+encoder.aggregator.frame_blocks.22.mlp.fc1,linear,1024,20,0,0,,7.21,41.5,0.1800,6,126 149 188 346 378 597
+encoder.aggregator.global_blocks.22.mlp.fc1,linear,1024,20,0,0,,7.16,40.3,0.1833,6,126 149 188 346 378 597
+encoder.aggregator.frame_blocks.21.mlp.fc1,linear,1024,20,0,0,,7.41,37.4,0.2042,6,126 149 346 378 597 188
+encoder.aggregator.global_blocks.21.mlp.fc1,linear,1024,20,0,0,,7.19,36.5,0.2038,6,126 149 188 346 378 597
+encoder.camera_head.trunk.2.attn.proj,linear,2048,80,0,0,,4.79,19.6,0.2216,6,1942 1360 1344 1386 628 557
+encoder.aggregator.frame_blocks.0.mlp.fc1,linear,1024,20,0,0,,9.93,102.5,0.0978,5,493 369 542 149 616
+encoder.aggregator.global_blocks.0.attn.qkv,linear,1024,20,0,0,,4.08,77.2,0.0529,5,346 369 555 558 484
+encoder.aggregator.global_blocks.19.mlp.fc1,linear,1024,20,0,0,,11.28,73.1,0.1630,5,126 149 346 597 378
+encoder.depth_head.projects.1,conv2d,2048,10,0,0,,4.18,37.7,0.1099,5,188 484 555 1508 1212
+encoder.camera_head.trunk.1.attn.proj,linear,2048,80,0,0,,2.50,19.3,0.1255,5,1273 1482 1474 490 453
+encoder.camera_head.trunk.0.attn.proj,linear,2048,80,0,0,,1.71,17.7,0.0594,5,739 1245 1187 642 1952
+encoder.depth_head.scratch.refinenet4.resConfUnit2.conv2,conv2d,256,10,0,0,,1.07,144.5,0.0062,4,50 144 236 52
+encoder.aggregator.patch_embed.blocks.18.mlp.fc2,linear,4096,20,0,0,,6.25,69.6,0.0924,4,470 1233 1781 3978
+encoder.depth_head.projects.0,conv2d,2048,10,0,0,,4.44,42.2,0.1006,4,126 566 1508 484
+encoder.aggregator.frame_blocks.16.attn.qkv,linear,1024,20,0,0,,5.41,35.9,0.1454,4,555 484 188 126
+encoder.aggregator.frame_blocks.22.attn.proj,linear,1024,20,0,0,,1.02,23.8,0.0425,4,577 626 616 978
+encoder.aggregator.global_blocks.0.attn.proj,linear,1024,20,0,0,,1.58,16.4,0.0990,4,465 492 475 480
+encoder.aggregator.global_blocks.18.attn.proj,linear,1024,20,0,0,,0.46,10.7,0.0389,4,682 685 656 647
+encoder.depth_head.projects.3,conv2d,2048,10,0,0,,9.14,219.1,0.0425,3,126 555 1150
+encoder.gaussian_param_head.projects.3,conv2d,2048,10,0,0,,29.54,135.2,0.2228,3,126 1150 555
+encoder.aggregator.global_blocks.17.mlp.fc2,linear,4096,20,0,0,,5.00,97.9,0.0524,3,2106 78 77
+encoder.aggregator.global_blocks.16.mlp.fc2,linear,4096,20,0,0,,4.78,78.0,0.0602,3,1174 1141 1497
+encoder.aggregator.frame_blocks.19.mlp.fc1,linear,1024,20,0,0,,11.72,76.5,0.1672,3,346 597 126
+encoder.aggregator.global_blocks.14.mlp.fc2,linear,4096,20,0,0,,5.53,71.9,0.0770,3,3693 3565 1697
+encoder.aggregator.global_blocks.0.mlp.fc1,linear,1024,20,0,0,,9.10,70.6,0.1298,3,22 484 542
+encoder.aggregator.frame_blocks.14.mlp.fc2,linear,4096,20,0,0,,3.38,62.2,0.0549,3,769 2327 2478
+encoder.aggregator.patch_embed.blocks.3.mlp.fc2,linear,4096,20,0,0,,5.31,60.4,0.0881,3,985 2527 2464
+encoder.aggregator.global_blocks.17.attn.qkv,linear,1024,20,0,0,,4.36,51.7,0.0900,3,126 484 555
+encoder.aggregator.global_blocks.16.attn.qkv,linear,1024,20,0,0,,5.38,37.5,0.1376,3,126 484 555
+encoder.aggregator.patch_embed.blocks.4.mlp.fc2,linear,4096,20,0,0,,4.12,35.5,0.1162,3,1432 2003 3934
+encoder.aggregator.frame_blocks.21.attn.qkv,linear,1024,20,0,0,,4.22,33.5,0.1187,3,126 597 555
+encoder.aggregator.frame_blocks.15.attn.qkv,linear,1024,20,0,0,,4.86,31.2,0.1607,3,555 484 126
+encoder.aggregator.global_blocks.15.attn.qkv,linear,1024,20,0,0,,4.07,25.9,0.1645,3,555 484 126
+encoder.aggregator.global_blocks.10.attn.proj,linear,1024,20,0,0,,1.52,13.9,0.1121,3,418 392 408
+encoder.aggregator.frame_blocks.18.mlp.fc1,linear,1024,20,0,0,,16.06,112.7,0.1520,2,126 346
+encoder.aggregator.global_blocks.18.mlp.fc1,linear,1024,20,0,0,,16.39,108.9,0.1575,2,346 126
+encoder.aggregator.global_blocks.17.mlp.fc1,linear,1024,20,0,0,,15.56,101.7,0.1663,2,971 126
+encoder.aggregator.frame_blocks.17.mlp.fc1,linear,1024,20,0,0,,16.60,83.4,0.2125,2,971 126
+encoder.aggregator.global_blocks.23.mlp.fc1,linear,1024,20,0,0,,7.13,58.3,0.1249,2,126 346
+encoder.aggregator.patch_embed.blocks.16.mlp.fc2,linear,4096,20,0,0,,5.91,57.8,0.1033,2,1019 1174
+encoder.aggregator.frame_blocks.19.attn.qkv,linear,1024,20,0,0,,4.58,56.1,0.0763,2,126 555
+encoder.aggregator.frame_blocks.13.mlp.fc2,linear,4096,20,0,0,,4.19,51.7,0.0817,2,2394 774
+encoder.aggregator.global_blocks.12.mlp.fc2,linear,4096,20,0,0,,4.22,51.1,0.0867,2,2305 152
+encoder.aggregator.patch_embed.blocks.23.mlp.fc1,linear,1024,20,0,0,,20.35,50.8,0.4014,2,555 715
+encoder.aggregator.patch_embed.blocks.4.mlp.fc1,linear,1024,20,0,0,,12.41,50.6,0.2510,2,247 243
+encoder.aggregator.patch_embed.blocks.9.mlp.fc2,linear,4096,20,0,0,,6.44,46.6,0.1377,2,650 2841
+encoder.aggregator.global_blocks.18.attn.qkv,linear,1024,20,0,0,,4.05,42.7,0.0864,2,126 555
+encoder.aggregator.frame_blocks.22.attn.qkv,linear,1024,20,0,0,,4.06,42.4,0.0964,2,126 555
+encoder.aggregator.frame_blocks.17.attn.qkv,linear,1024,20,0,0,,5.08,40.0,0.1255,2,126 484
+encoder.aggregator.frame_blocks.18.attn.qkv,linear,1024,20,0,0,,3.66,39.6,0.0936,2,126 555
+encoder.aggregator.global_blocks.4.attn.qkv,linear,1024,20,0,0,,4.42,34.9,0.1252,2,566 555
+encoder.aggregator.patch_embed.blocks.19.attn.qkv,linear,1024,20,0,0,,17.02,31.8,0.5337,2,188 126
+encoder.aggregator.global_blocks.21.attn.qkv,linear,1024,20,0,0,,3.37,31.8,0.1030,2,126 555
+encoder.aggregator.frame_blocks.11.attn.qkv,linear,1024,20,0,0,,5.08,28.0,0.1768,2,555 484
+encoder.aggregator.patch_embed.blocks.8.attn.proj,linear,1024,20,0,0,,5.75,22.0,0.2599,2,836 893
+encoder.aggregator.patch_embed.blocks.21.attn.proj,linear,1024,20,0,0,,3.02,17.3,0.1746,2,216 184
+encoder.aggregator.patch_embed.blocks.22.attn.proj,linear,1024,20,0,0,,3.84,16.7,0.2263,2,354 675
+encoder.aggregator.frame_blocks.10.attn.proj,linear,1024,20,0,0,,1.44,14.6,0.0965,2,588 627
+encoder.depth_head.resize_layers.3,conv2d,1024,10,0,0,,0.34,8.5,0.0433,2,287 437
+encoder.aggregator.patch_embed.blocks.0.mlp.fc2,linear,4096,20,0,0,,18.62,435.4,0.0403,1,1660
+encoder.aggregator.patch_embed.blocks.10.mlp.fc2,linear,4096,20,0,0,,39.50,289.9,0.1365,1,613
+encoder.aggregator.frame_blocks.1.attn.qkv,linear,1024,20,0,0,,21.58,272.4,0.0791,1,558
+encoder.aggregator.patch_embed.blocks.1.mlp.fc1,linear,1024,20,0,0,,50.42,261.2,0.1724,1,803
+encoder.aggregator.global_blocks.1.attn.qkv,linear,1024,20,0,0,,17.53,219.0,0.0805,1,558
+encoder.aggregator.patch_embed.blocks.1.attn.qkv,linear,1024,20,0,0,,24.58,213.3,0.1139,1,934
+encoder.depth_head.scratch.refinenet1.resConfUnit1.conv2,conv2d,256,10,0,0,,0.68,148.5,0.0052,1,117
+encoder.depth_head.projects.2,conv2d,2048,10,0,0,,8.17,118.3,0.0778,1,126
+encoder.aggregator.frame_blocks.17.mlp.fc2,linear,4096,20,0,0,,4.59,89.4,0.0516,1,1646
+encoder.aggregator.patch_embed.blocks.15.mlp.fc2,linear,4096,20,0,0,,9.06,82.5,0.1091,1,1197
+encoder.aggregator.frame_blocks.14.mlp.fc1,linear,1024,20,0,0,,16.92,81.1,0.2141,1,484
+encoder.aggregator.patch_embed.blocks.2.mlp.fc1,linear,1024,20,0,0,,27.18,76.3,0.3623,1,664
+encoder.aggregator.patch_embed.blocks.12.mlp.fc2,linear,4096,20,0,0,,9.19,75.8,0.1204,1,3746
+encoder.aggregator.frame_blocks.16.mlp.fc2,linear,4096,20,0,0,,4.03,65.1,0.0617,1,3657
+encoder.aggregator.patch_embed.blocks.14.mlp.fc2,linear,4096,20,0,0,,6.50,63.1,0.1037,1,1437
+encoder.aggregator.patch_embed.blocks.3.mlp.fc1,linear,1024,20,0,0,,22.12,60.6,0.3733,1,247
+encoder.aggregator.global_blocks.13.mlp.fc1,linear,1024,20,0,0,,15.66,60.2,0.2700,1,484
+encoder.aggregator.patch_embed.blocks.5.mlp.fc2,linear,4096,20,0,0,,6.66,57.0,0.1162,1,1706
+encoder.aggregator.frame_blocks.12.mlp.fc2,linear,4096,20,0,0,,4.59,55.6,0.0853,1,91
+encoder.aggregator.global_blocks.13.mlp.fc2,linear,4096,20,0,0,,4.62,49.5,0.0948,1,612
+encoder.aggregator.frame_blocks.23.attn.qkv,linear,1024,20,0,0,,4.07,47.8,0.0810,1,126
+encoder.aggregator.patch_embed.blocks.11.mlp.fc2,linear,4096,20,0,0,,6.00,47.5,0.1272,1,3916
+encoder.aggregator.global_blocks.3.mlp.fc2,linear,4096,20,0,0,,4.66,47.4,0.0992,1,3257
+encoder.aggregator.patch_embed.blocks.22.attn.qkv,linear,1024,20,0,0,,23.77,47.2,0.5110,1,188
+encoder.aggregator.patch_embed.blocks.12.attn.qkv,linear,1024,20,0,0,,24.18,45.5,0.5301,1,188
+encoder.aggregator.patch_embed.blocks.17.mlp.fc2,linear,4096,20,0,0,,4.88,41.7,0.1162,1,2545
+encoder.aggregator.global_blocks.5.mlp.fc2,linear,4096,20,0,0,,4.09,41.6,0.1005,1,3514
+encoder.aggregator.patch_embed.blocks.16.attn.qkv,linear,1024,20,0,0,,22.75,41.6,0.5470,1,188
+encoder.aggregator.patch_embed.blocks.21.attn.qkv,linear,1024,20,0,0,,20.85,39.1,0.5297,1,126
+encoder.aggregator.global_blocks.23.attn.qkv,linear,1024,20,0,0,,2.46,39.0,0.0623,1,126
+encoder.aggregator.global_blocks.19.attn.qkv,linear,1024,20,0,0,,4.35,38.6,0.1078,1,126
+encoder.aggregator.patch_embed.blocks.17.attn.qkv,linear,1024,20,0,0,,19.92,37.7,0.5291,1,188
+encoder.aggregator.frame_blocks.1.mlp.fc1,linear,1024,20,0,0,,10.27,36.1,0.2835,1,484
+encoder.aggregator.patch_embed.blocks.18.attn.qkv,linear,1024,20,0,0,,18.86,34.7,0.5440,1,188
+encoder.aggregator.patch_embed.blocks.6.attn.proj,linear,1024,20,0,0,,4.88,34.7,0.1439,1,734
+encoder.aggregator.frame_blocks.20.attn.qkv,linear,1024,20,0,0,,3.91,33.1,0.1106,1,126
+encoder.aggregator.global_blocks.1.mlp.fc2,linear,4096,20,0,0,,3.06,30.7,0.0988,1,2745
+encoder.aggregator.patch_embed.blocks.20.attn.qkv,linear,1024,20,0,0,,16.27,29.8,0.5425,1,188
+encoder.aggregator.frame_blocks.12.attn.qkv,linear,1024,20,0,0,,4.75,29.4,0.1575,1,484
+encoder.aggregator.global_blocks.13.attn.qkv,linear,1024,20,0,0,,5.37,28.3,0.1845,1,484
+encoder.aggregator.frame_blocks.23.attn.proj,linear,1024,20,0,0,,0.92,28.1,0.0327,1,471
+encoder.aggregator.global_blocks.20.attn.qkv,linear,1024,20,0,0,,3.34,28.1,0.1163,1,126
+encoder.aggregator.frame_blocks.17.attn.proj,linear,1024,20,0,0,,2.30,26.5,0.0851,1,498
+encoder.aggregator.frame_blocks.15.attn.proj,linear,1024,20,0,0,,3.22,24.5,0.1365,1,902
+encoder.aggregator.global_blocks.11.attn.qkv,linear,1024,20,0,0,,4.21,24.4,0.1689,1,484
+encoder.aggregator.frame_blocks.10.attn.qkv,linear,1024,20,0,0,,4.37,22.8,0.1950,1,484
+encoder.aggregator.global_blocks.10.attn.qkv,linear,1024,20,0,0,,4.46,22.7,0.1948,1,555
+encoder.aggregator.global_blocks.12.attn.qkv,linear,1024,20,0,0,,3.83,22.3,0.1729,1,484
+encoder.aggregator.global_blocks.14.attn.qkv,linear,1024,20,0,0,,3.76,21.8,0.1760,1,484
+encoder.aggregator.patch_embed.blocks.20.attn.proj,linear,1024,20,0,0,,3.11,20.8,0.1620,1,407
+encoder.aggregator.global_blocks.16.attn.proj,linear,1024,20,0,0,,1.84,20.7,0.0878,1,931
+encoder.aggregator.global_blocks.17.attn.proj,linear,1024,20,0,0,,0.54,14.6,0.0459,1,149
+encoder.aggregator.global_blocks.9.attn.proj,linear,1024,20,0,0,,1.10,10.7,0.1009,1,668
+encoder.aggregator.patch_embed.blocks.23.attn.proj,linear,1024,20,0,0,,2.62,7.2,0.3605,1,750
+encoder.gaussian_param_head.scratch.refinenet4.resConfUnit2.conv1,conv2d,256,10,0,0,,38.09,26764.6,0.0014,0,
+encoder.depth_head.scratch.refinenet3.resConfUnit2.conv2,conv2d,256,10,0,0,,40.73,2298.7,0.0152,0,
+encoder.depth_head.scratch.refinenet1.resConfUnit2.conv2,conv2d,256,10,0,0,,5.01,1029.4,0.0048,0,
+encoder.depth_head.scratch.refinenet3.resConfUnit1.conv2,conv2d,256,10,0,0,,39.04,935.4,0.0371,0,
+encoder.depth_head.scratch.refinenet2.resConfUnit2.conv2,conv2d,256,10,0,0,,28.59,841.5,0.0286,0,
+encoder.gaussian_param_head.scratch.refinenet4.out_conv,conv2d,256,10,0,0,,37.82,554.6,0.0659,0,
+encoder.aggregator.patch_embed.blocks.0.attn.qkv,linear,1024,20,0,0,,34.02,551.2,0.0695,0,
+encoder.depth_head.scratch.refinenet4.resConfUnit2.conv1,conv2d,256,10,0,0,,15.47,453.7,0.0432,0,
+encoder.gaussian_param_head.scratch.refinenet4.resConfUnit2.conv2,conv2d,256,10,0,0,,2.20,355.3,0.0056,0,
+encoder.gaussian_param_head.scratch.refinenet1.resConfUnit2.conv2,conv2d,256,10,0,0,,7.21,354.6,0.0200,0,
+encoder.depth_head.scratch.refinenet4.out_conv,conv2d,256,10,0,0,,15.37,289.4,0.0670,0,
+encoder.depth_head.scratch.refinenet1.resConfUnit2.conv1,conv2d,256,10,0,0,,11.67,181.0,0.0503,0,
+encoder.gaussian_param_head.scratch.refinenet2.resConfUnit2.conv2,conv2d,256,10,0,0,,13.10,166.7,0.0749,0,
+encoder.depth_head.scratch.refinenet1.resConfUnit1.conv1,conv2d,256,10,0,0,,0.88,144.4,0.0061,0,
+encoder.depth_head.scratch.refinenet1.out_conv,conv2d,256,10,0,0,,12.21,144.4,0.0631,0,
+encoder.aggregator.frame_blocks.2.mlp.fc2,linear,4096,20,0,0,,11.94,140.2,0.0888,0,
+encoder.aggregator.patch_embed.blocks.11.mlp.fc1,linear,1024,20,0,0,,59.63,120.3,0.5037,0,
+encoder.aggregator.patch_embed.blocks.10.mlp.fc1,linear,1024,20,0,0,,59.68,120.1,0.5058,0,
+encoder.gaussian_param_head.scratch.refinenet3.resConfUnit1.conv2,conv2d,256,10,0,0,,46.37,113.4,0.4204,0,
+encoder.depth_head.scratch.output_conv2.0,conv2d,128,10,0,0,,17.63,109.6,0.1684,0,
+encoder.gaussian_param_head.scratch.refinenet3.resConfUnit2.conv2,conv2d,256,10,0,0,,23.11,108.0,0.2135,0,
+encoder.aggregator.patch_embed.blocks.12.mlp.fc1,linear,1024,20,0,0,,55.82,104.3,0.5360,0,
+encoder.aggregator.patch_embed.blocks.9.mlp.fc1,linear,1024,20,0,0,,48.31,103.0,0.4756,0,
+encoder.aggregator.patch_embed.blocks.18.mlp.fc1,linear,1024,20,0,0,,49.06,101.5,0.4898,0,
+encoder.aggregator.patch_embed.blocks.1.mlp.fc2,linear,4096,20,0,0,,11.00,101.3,0.1121,0,
+encoder.aggregator.patch_embed.blocks.14.mlp.fc1,linear,1024,20,0,0,,54.48,101.0,0.5447,0,
+encoder.gaussian_param_head.scratch.refinenet1.resConfUnit1.conv1,conv2d,256,10,0,0,,3.96,98.6,0.0389,0,
+encoder.aggregator.global_blocks.2.attn.qkv,linear,1024,20,0,0,,18.58,98.5,0.1848,0,
+encoder.aggregator.patch_embed.blocks.13.mlp.fc1,linear,1024,20,0,0,,51.28,96.7,0.5344,0,
+encoder.depth_head.scratch.refinenet2.resConfUnit1.conv1,conv2d,256,10,0,0,,2.95,95.3,0.0297,0,
+encoder.aggregator.patch_embed.blocks.17.mlp.fc1,linear,1024,20,0,0,,44.31,95.1,0.4766,0,
+encoder.gaussian_param_head.scratch.refinenet1.out_conv,conv2d,256,10,0,0,,12.14,94.9,0.1312,0,
+encoder.aggregator.global_blocks.2.mlp.fc2,linear,4096,20,0,0,,8.06,93.6,0.0896,0,
+encoder.aggregator.patch_embed.blocks.8.mlp.fc1,linear,1024,20,0,0,,39.50,91.3,0.4378,0,
+encoder.aggregator.patch_embed.blocks.15.mlp.fc1,linear,1024,20,0,0,,48.38,91.3,0.5351,0,
+encoder.depth_head.scratch.output_conv2.2,conv2d,32,10,0,0,,53.70,90.2,0.5528,0,
+encoder.aggregator.patch_embed.blocks.16.mlp.fc1,linear,1024,20,0,0,,46.92,88.9,0.5387,0,
+encoder.aggregator.frame_blocks.2.attn.qkv,linear,1024,20,0,0,,15.61,88.5,0.1770,0,
+encoder.gaussian_param_head.scratch.refinenet1.resConfUnit2.conv1,conv2d,256,10,0,0,,8.02,86.7,0.0996,0,
+encoder.aggregator.patch_embed.blocks.22.mlp.fc1,linear,1024,20,0,0,,34.73,86.1,0.4120,0,
+encoder.depth_head.scratch.refinenet2.resConfUnit1.conv2,conv2d,256,10,0,0,,2.74,84.4,0.0301,0,
+encoder.gaussian_param_head.projects.2,conv2d,2048,10,0,0,,26.41,82.4,0.3575,0,
+encoder.aggregator.patch_embed.blocks.3.attn.qkv,linear,1024,20,0,0,,23.40,76.9,0.3221,0,
+encoder.aggregator.patch_embed.blocks.4.attn.qkv,linear,1024,20,0,0,,26.51,74.0,0.3686,0,
+encoder.aggregator.global_blocks.14.mlp.fc1,linear,1024,20,0,0,,16.81,73.1,0.2372,0,
+encoder.aggregator.patch_embed.blocks.6.mlp.fc1,linear,1024,20,0,0,,27.26,71.9,0.3866,0,
+encoder.aggregator.frame_blocks.8.attn.qkv,linear,1024,20,0,0,,15.24,71.3,0.2129,0,
+encoder.aggregator.global_blocks.16.mlp.fc1,linear,1024,20,0,0,,16.98,70.7,0.2563,0,
+encoder.aggregator.patch_embed.blocks.5.mlp.fc1,linear,1024,20,0,0,,24.74,70.5,0.3640,0,
+encoder.aggregator.frame_blocks.10.mlp.fc2,linear,4096,20,0,0,,7.75,69.6,0.1158,0,
+encoder.aggregator.patch_embed.blocks.19.mlp.fc1,linear,1024,20,0,0,,33.17,69.4,0.4825,0,
+encoder.aggregator.patch_embed.blocks.7.mlp.fc1,linear,1024,20,0,0,,27.60,67.7,0.4128,0,
+encoder.aggregator.global_blocks.8.attn.qkv,linear,1024,20,0,0,,13.94,66.5,0.2078,0,
+encoder.aggregator.global_blocks.10.mlp.fc2,linear,4096,20,0,0,,7.44,65.8,0.1174,0,
+encoder.aggregator.frame_blocks.16.mlp.fc1,linear,1024,20,0,0,,15.91,64.7,0.2579,0,
+encoder.aggregator.frame_blocks.15.mlp.fc1,linear,1024,20,0,0,,15.12,63.9,0.2460,0,
+encoder.aggregator.global_blocks.15.mlp.fc1,linear,1024,20,0,0,,15.36,63.8,0.2512,0,
+encoder.gaussian_param_head.scratch.output_conv1,conv2d,256,10,0,0,,5.10,60.9,0.0860,0,
+encoder.aggregator.frame_blocks.13.mlp.fc1,linear,1024,20,0,0,,16.63,60.8,0.2834,0,
+encoder.aggregator.global_blocks.11.mlp.fc1,linear,1024,20,0,0,,18.55,59.5,0.3216,0,
+encoder.aggregator.frame_blocks.12.mlp.fc1,linear,1024,20,0,0,,16.69,58.4,0.2932,0,
+encoder.depth_head.scratch.output_conv1,conv2d,256,10,0,0,,2.75,58.1,0.0470,0,
+encoder.aggregator.global_blocks.12.mlp.fc1,linear,1024,20,0,0,,17.17,57.5,0.3049,0,
+encoder.aggregator.patch_embed.blocks.13.mlp.fc2,linear,4096,20,0,0,,6.91,57.5,0.1221,0,
+encoder.aggregator.frame_blocks.11.mlp.fc1,linear,1024,20,0,0,,18.07,56.9,0.3233,0,
+encoder.aggregator.patch_embed.blocks.2.attn.qkv,linear,1024,20,0,0,,12.15,56.6,0.2319,0,
+encoder.gaussian_param_head.scratch.refinenet2.resConfUnit1.conv2,conv2d,256,10,0,0,,6.26,56.2,0.1147,0,
+encoder.gaussian_param_head.projects.0,conv2d,2048,10,0,0,,26.31,54.7,0.4937,0,
+encoder.gaussian_param_head.scratch.refinenet2.resConfUnit1.conv1,conv2d,256,10,0,0,,10.33,54.7,0.1836,0,
+encoder.aggregator.frame_blocks.10.mlp.fc1,linear,1024,20,0,0,,20.31,53.9,0.3827,0,
+encoder.aggregator.global_blocks.10.mlp.fc1,linear,1024,20,0,0,,19.37,53.4,0.3675,0,
+encoder.aggregator.patch_embed.blocks.8.mlp.fc2,linear,4096,20,0,0,,7.03,52.3,0.1347,0,
+encoder.aggregator.patch_embed.blocks.21.mlp.fc1,linear,1024,20,0,0,,23.74,51.1,0.4695,0,
+encoder.aggregator.patch_embed.blocks.23.attn.qkv,linear,1024,20,0,0,,27.44,50.5,0.5482,0,
+encoder.aggregator.global_blocks.9.mlp.fc1,linear,1024,20,0,0,,19.05,49.9,0.3878,0,
+encoder.aggregator.global_blocks.11.mlp.fc2,linear,4096,20,0,0,,5.25,49.8,0.1036,0,
+encoder.gaussian_param_head.scratch.output_conv2.0,conv2d,128,10,0,0,,15.12,49.7,0.3330,0,
+encoder.aggregator.patch_embed.blocks.9.attn.qkv,linear,1024,20,0,0,,27.37,47.9,0.5710,0,
+encoder.aggregator.frame_blocks.9.mlp.fc1,linear,1024,20,0,0,,19.20,47.8,0.4096,0,
+encoder.gaussian_param_head.scratch.output_conv2.2,conv2d,128,10,0,0,,49.17,47.6,1.1268,0,
+encoder.aggregator.patch_embed.blocks.20.mlp.fc1,linear,1024,20,0,0,,26.43,47.3,0.5702,0,
+encoder.aggregator.patch_embed.blocks.3.attn.proj,linear,1024,20,0,0,,6.62,46.9,0.1477,0,
+encoder.aggregator.frame_blocks.3.mlp.fc2,linear,4096,20,0,0,,4.59,46.8,0.0984,0,
+encoder.gaussian_param_head.scratch.refinenet1.resConfUnit1.conv2,conv2d,256,10,0,0,,2.68,46.8,0.0570,0,
+encoder.aggregator.global_blocks.9.mlp.fc2,linear,4096,20,0,0,,5.12,46.5,0.1177,0,
+encoder.aggregator.frame_blocks.1.mlp.fc2,linear,4096,20,0,0,,4.56,46.4,0.1028,0,
+encoder.aggregator.frame_blocks.5.mlp.fc2,linear,4096,20,0,0,,4.66,45.4,0.0992,0,
+encoder.aggregator.patch_embed.blocks.10.attn.qkv,linear,1024,20,0,0,,25.21,44.8,0.5611,0,
+encoder.aggregator.patch_embed.blocks.7.mlp.fc2,linear,4096,20,0,0,,6.03,44.7,0.1359,0,
+encoder.aggregator.global_blocks.8.mlp.fc1,linear,1024,20,0,0,,18.16,44.2,0.4182,0,
+encoder.aggregator.frame_blocks.8.mlp.fc1,linear,1024,20,0,0,,18.47,43.9,0.4271,0,
+encoder.depth_head.scratch.refinenet3.out_conv,conv2d,256,10,0,0,,67.40,43.8,1.3382,0,
+encoder.aggregator.patch_embed.blocks.15.attn.qkv,linear,1024,20,0,0,,23.60,43.2,0.5481,0,
+encoder.depth_head.scratch.refinenet3.resConfUnit2.conv1,conv2d,256,10,0,0,,67.80,43.2,1.3655,0,
+encoder.depth_head.scratch.refinenet2.resConfUnit2.conv1,conv2d,256,10,0,0,,25.28,42.8,0.4820,0,
+encoder.aggregator.frame_blocks.11.mlp.fc2,linear,4096,20,0,0,,4.47,42.8,0.1041,0,
+encoder.aggregator.patch_embed.blocks.11.attn.qkv,linear,1024,20,0,0,,23.42,42.7,0.5469,0,
+encoder.aggregator.global_blocks.7.attn.qkv,linear,1024,20,0,0,,10.20,41.9,0.2427,0,
+encoder.aggregator.patch_embed.blocks.14.attn.qkv,linear,1024,20,0,0,,23.52,41.9,0.5668,0,
+encoder.aggregator.patch_embed.blocks.13.attn.qkv,linear,1024,20,0,0,,23.45,41.8,0.5593,0,
+encoder.depth_head.scratch.refinenet3.resConfUnit1.conv1,conv2d,256,10,0,0,,67.39,41.7,1.4096,0,
+encoder.aggregator.global_blocks.22.attn.qkv,linear,1024,20,0,0,,3.30,41.6,0.0785,0,
+encoder.aggregator.frame_blocks.7.attn.qkv,linear,1024,20,0,0,,9.98,41.3,0.2400,0,
+encoder.depth_head.scratch.refinenet2.out_conv,conv2d,256,10,0,0,,25.17,40.8,0.5160,0,
+encoder.aggregator.global_blocks.1.mlp.fc1,linear,1024,20,0,0,,11.86,39.7,0.2997,0,
+encoder.aggregator.patch_embed.blocks.7.attn.qkv,linear,1024,20,0,0,,20.19,38.4,0.5293,0,
+encoder.aggregator.patch_embed.blocks.8.attn.qkv,linear,1024,20,0,0,,20.08,38.0,0.5331,0,
+encoder.aggregator.frame_blocks.4.attn.qkv,linear,1024,20,0,0,,6.15,37.0,0.1651,0,
+encoder.aggregator.frame_blocks.7.mlp.fc1,linear,1024,20,0,0,,15.80,36.9,0.4349,0,
+encoder.aggregator.global_blocks.7.mlp.fc1,linear,1024,20,0,0,,15.51,36.8,0.4289,0,
+encoder.camera_head.trunk.0.mlp.fc2,linear,8192,80,0,0,,2.33,36.4,0.0679,0,
+encoder.aggregator.global_blocks.8.mlp.fc2,linear,4096,20,0,0,,3.86,36.0,0.1123,0,
+encoder.aggregator.global_blocks.6.mlp.fc2,linear,4096,20,0,0,,3.92,36.0,0.1096,0,
+encoder.gaussian_param_head.projects.1,conv2d,2048,10,0,0,,18.39,35.8,0.5482,0,
+encoder.aggregator.frame_blocks.6.mlp.fc2,linear,4096,20,0,0,,3.81,34.1,0.1107,0,
+encoder.aggregator.frame_blocks.13.attn.qkv,linear,1024,20,0,0,,6.44,33.3,0.1882,0,
+encoder.aggregator.frame_blocks.9.mlp.fc2,linear,4096,20,0,0,,3.64,33.2,0.1140,0,
+encoder.aggregator.frame_blocks.8.mlp.fc2,linear,4096,20,0,0,,3.47,33.1,0.1092,0,
+encoder.aggregator.global_blocks.7.mlp.fc2,linear,4096,20,0,0,,3.78,32.4,0.1171,0,
+encoder.aggregator.frame_blocks.6.mlp.fc1,linear,1024,20,0,0,,14.36,31.7,0.4584,0,
+encoder.aggregator.frame_blocks.14.attn.qkv,linear,1024,20,0,0,,5.43,31.5,0.1744,0,
+encoder.gaussian_param_head.scratch.refinenet3.resConfUnit2.conv1,conv2d,256,10,0,0,,48.21,31.3,1.4587,0,
+encoder.aggregator.frame_blocks.7.mlp.fc2,linear,4096,20,0,0,,3.50,31.3,0.1129,0,
+encoder.aggregator.frame_blocks.4.mlp.fc2,linear,4096,20,0,0,,3.50,31.0,0.1143,0,
+encoder.aggregator.global_blocks.6.mlp.fc1,linear,1024,20,0,0,,13.63,30.5,0.4542,0,
+encoder.aggregator.patch_embed.blocks.6.mlp.fc2,linear,4096,20,0,0,,3.91,30.2,0.1297,0,
+encoder.aggregator.patch_embed.blocks.4.attn.proj,linear,1024,20,0,0,,6.44,30.0,0.2204,0,
+encoder.aggregator.global_blocks.4.mlp.fc2,linear,4096,20,0,0,,3.16,29.3,0.1107,0,
+encoder.aggregator.patch_embed.blocks.6.attn.qkv,linear,1024,20,0,0,,12.79,29.2,0.4456,0,
+encoder.aggregator.patch_embed.blocks.2.attn.proj,linear,1024,20,0,0,,5.06,29.1,0.1699,0,
+encoder.aggregator.patch_embed.blocks.5.attn.qkv,linear,1024,20,0,0,,11.28,28.3,0.3879,0,
+encoder.aggregator.patch_embed.blocks.5.attn.proj,linear,1024,20,0,0,,3.19,28.3,0.1168,0,
+encoder.aggregator.frame_blocks.5.mlp.fc1,linear,1024,20,0,0,,12.45,27.4,0.4589,0,
+encoder.aggregator.frame_blocks.3.attn.qkv,linear,1024,20,0,0,,4.55,27.4,0.1647,0,
+encoder.gaussian_param_head.scratch.refinenet3.resConfUnit1.conv1,conv2d,256,10,0,0,,42.63,27.1,1.6201,0,
+encoder.aggregator.frame_blocks.3.attn.proj,linear,1024,20,0,0,,2.14,26.3,0.0792,0,
+encoder.gaussian_param_head.scratch.refinenet2.resConfUnit2.conv1,conv2d,256,10,0,0,,15.89,26.1,0.6080,0,
+encoder.aggregator.global_blocks.6.attn.qkv,linear,1024,20,0,0,,5.63,24.5,0.2277,0,
+encoder.aggregator.global_blocks.11.attn.proj,linear,1024,20,0,0,,4.16,23.8,0.1720,0,
+encoder.aggregator.patch_embed.blocks.13.attn.proj,linear,1024,20,0,0,,6.22,23.2,0.2667,0,
+encoder.aggregator.global_blocks.3.attn.qkv,linear,1024,20,0,0,,3.83,22.9,0.1640,0,
+encoder.aggregator.global_blocks.5.mlp.fc1,linear,1024,20,0,0,,10.08,22.4,0.4547,0,
+encoder.aggregator.frame_blocks.1.attn.proj,linear,1024,20,0,0,,2.58,22.2,0.1166,0,
+encoder.aggregator.patch_embed.blocks.7.attn.proj,linear,1024,20,0,0,,4.75,22.0,0.2125,0,
+encoder.gaussian_param_head.scratch.refinenet3.out_conv,conv2d,256,10,0,0,,44.28,21.7,2.1272,0,
+encoder.aggregator.patch_embed.blocks.10.attn.proj,linear,1024,20,0,0,,5.00,21.6,0.2288,0,
+encoder.aggregator.patch_embed.blocks.14.attn.proj,linear,1024,20,0,0,,5.19,21.3,0.2422,0,
+encoder.aggregator.frame_blocks.14.attn.proj,linear,1024,20,0,0,,3.16,21.1,0.1538,0,
+encoder.aggregator.patch_embed.blocks.12.attn.proj,linear,1024,20,0,0,,4.41,20.9,0.2113,0,
+encoder.aggregator.patch_embed.blocks.16.attn.proj,linear,1024,20,0,0,,5.03,20.3,0.2439,0,
+encoder.aggregator.global_blocks.21.attn.proj,linear,1024,20,0,0,,1.24,20.1,0.0595,0,
+encoder.gaussian_param_head.scratch.refinenet2.out_conv,conv2d,256,10,0,0,,15.14,19.8,0.7803,0,
+encoder.gaussian_param_head.scratch.layer3_rn,conv2d,1024,10,0,0,,10.39,19.4,0.4992,0,
+encoder.aggregator.frame_blocks.6.attn.qkv,linear,1024,20,0,0,,4.38,19.4,0.2235,0,
+encoder.aggregator.frame_blocks.3.mlp.fc1,linear,1024,20,0,0,,7.52,19.2,0.3940,0,
+encoder.aggregator.patch_embed.blocks.17.attn.proj,linear,1024,20,0,0,,3.94,19.2,0.2020,0,
+encoder.aggregator.frame_blocks.2.attn.proj,linear,1024,20,0,0,,2.14,19.2,0.1177,0,
+encoder.aggregator.global_blocks.13.attn.proj,linear,1024,20,0,0,,4.47,18.4,0.2230,0,
+encoder.aggregator.global_blocks.12.attn.proj,linear,1024,20,0,0,,3.52,18.4,0.1860,0,
+encoder.aggregator.patch_embed.blocks.11.attn.proj,linear,1024,20,0,0,,3.73,18.4,0.2022,0,
+encoder.aggregator.global_blocks.14.attn.proj,linear,1024,20,0,0,,5.88,18.3,0.3266,0,
+encoder.aggregator.patch_embed.blocks.9.attn.proj,linear,1024,20,0,0,,4.69,18.3,0.2578,0,
+encoder.aggregator.patch_embed.blocks.15.attn.proj,linear,1024,20,0,0,,3.97,18.2,0.2252,0,
+encoder.aggregator.frame_blocks.16.attn.proj,linear,1024,20,0,0,,1.70,17.7,0.0971,0,
+encoder.aggregator.global_blocks.15.attn.proj,linear,1024,20,0,0,,2.64,17.7,0.1553,0,
+encoder.aggregator.patch_embed.blocks.18.attn.proj,linear,1024,20,0,0,,4.44,17.5,0.2479,0,
+encoder.aggregator.global_blocks.3.mlp.fc1,linear,1024,20,0,0,,6.70,17.3,0.3877,0,
+encoder.aggregator.frame_blocks.21.attn.proj,linear,1024,20,0,0,,0.93,17.0,0.0515,0,
+encoder.aggregator.global_blocks.1.attn.proj,linear,1024,20,0,0,,1.34,16.4,0.0775,0,
+encoder.aggregator.global_blocks.4.mlp.fc1,linear,1024,20,0,0,,6.09,16.0,0.3796,0,
+encoder.aggregator.global_blocks.9.attn.qkv,linear,1024,20,0,0,,3.45,16.0,0.2148,0,
+encoder.aggregator.frame_blocks.12.attn.proj,linear,1024,20,0,0,,2.33,15.7,0.1381,0,
+encoder.aggregator.frame_blocks.13.attn.proj,linear,1024,20,0,0,,2.75,15.6,0.1763,0,
+encoder.aggregator.global_blocks.2.mlp.fc1,linear,1024,20,0,0,,6.20,14.8,0.4261,0,
+encoder.aggregator.frame_blocks.9.attn.qkv,linear,1024,20,0,0,,3.09,14.8,0.2092,0,
+encoder.aggregator.patch_embed.blocks.19.attn.proj,linear,1024,20,0,0,,2.80,14.6,0.2009,0,
+encoder.aggregator.global_blocks.5.attn.proj,linear,1024,20,0,0,,1.93,14.0,0.1456,0,
+encoder.aggregator.global_blocks.2.attn.proj,linear,1024,20,0,0,,1.43,13.9,0.0984,0,
+encoder.aggregator.frame_blocks.2.mlp.fc1,linear,1024,20,0,0,,5.68,13.6,0.4161,0,
+encoder.depth_head.scratch.layer3_rn,conv2d,1024,10,0,0,,3.09,13.6,0.1925,0,
+encoder.aggregator.frame_blocks.5.attn.qkv,linear,1024,20,0,0,,3.31,13.3,0.2504,0,
+encoder.aggregator.frame_blocks.4.mlp.fc1,linear,1024,20,0,0,,4.98,12.9,0.3878,0,
+encoder.aggregator.frame_blocks.19.attn.proj,linear,1024,20,0,0,,0.64,12.6,0.0459,0,
+encoder.aggregator.global_blocks.5.attn.qkv,linear,1024,20,0,0,,3.07,12.6,0.2468,0,
+encoder.aggregator.frame_blocks.20.attn.proj,linear,1024,20,0,0,,0.82,12.5,0.0636,0,
+encoder.aggregator.frame_blocks.18.attn.proj,linear,1024,20,0,0,,0.81,12.5,0.0668,0,
+encoder.aggregator.frame_blocks.11.attn.proj,linear,1024,20,0,0,,1.26,11.8,0.1061,0,
+encoder.gaussian_param_head.scratch.layer1_rn,conv2d,256,10,0,0,,2.46,11.7,0.2151,0,
+encoder.aggregator.global_blocks.23.attn.proj,linear,1024,20,0,0,,0.33,11.6,0.0295,0,
+encoder.aggregator.global_blocks.8.attn.proj,linear,1024,20,0,0,,0.93,11.6,0.0772,0,
+encoder.depth_head.scratch.layer1_rn,conv2d,256,10,0,0,,0.64,11.5,0.0545,0,
+encoder.aggregator.global_blocks.22.attn.proj,linear,1024,20,0,0,,0.21,11.4,0.0200,0,
+encoder.aggregator.frame_blocks.4.attn.proj,linear,1024,20,0,0,,0.87,11.1,0.0782,0,
+encoder.gaussian_param_head.scratch.layer2_rn,conv2d,512,10,0,0,,3.77,10.9,0.3325,0,
+encoder.aggregator.frame_blocks.9.attn.proj,linear,1024,20,0,0,,1.04,10.8,0.0922,0,
+encoder.aggregator.global_blocks.3.attn.proj,linear,1024,20,0,0,,1.05,10.6,0.0969,0,
+encoder.depth_head.scratch.layer2_rn,conv2d,512,10,0,0,,0.95,10.6,0.0862,0,
+encoder.aggregator.frame_blocks.5.attn.proj,linear,1024,20,0,0,,1.34,10.4,0.1243,0,
+encoder.gaussian_param_head.scratch.layer4_rn,conv2d,1024,10,0,0,,14.98,10.3,1.4233,0,
+encoder.aggregator.global_blocks.7.attn.proj,linear,1024,20,0,0,,1.19,9.9,0.1129,0,
+encoder.aggregator.frame_blocks.7.attn.proj,linear,1024,20,0,0,,1.08,9.8,0.1045,0,
+encoder.aggregator.global_blocks.6.attn.proj,linear,1024,20,0,0,,1.03,9.0,0.1076,0,
+encoder.aggregator.global_blocks.4.attn.proj,linear,1024,20,0,0,,0.62,8.9,0.0754,0,
+encoder.aggregator.frame_blocks.8.attn.proj,linear,1024,20,0,0,,0.67,8.8,0.0803,0,
+encoder.aggregator.frame_blocks.6.attn.proj,linear,1024,20,0,0,,0.75,7.9,0.0961,0,
+encoder.aggregator.global_blocks.20.attn.proj,linear,1024,20,0,0,,0.30,6.5,0.0447,0,
+encoder.aggregator.global_blocks.19.attn.proj,linear,1024,20,0,0,,0.43,6.4,0.0624,0,
+encoder.aggregator.patch_embed.patch_embed.proj,conv2d,3,20,0,0,,2.64,3.9,1.0743,0,
+encoder.camera_head.embed_pose,linear,9,80,0,0,,1.09,3.8,0.2472,0,
+encoder.gaussian_param_head.input_merger.0,conv2d,3,10,0,0,,1.00,3.0,0.5326,0,

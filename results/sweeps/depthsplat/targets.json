@@ -1,0 +1,15 @@
+{
+  "targets": [
+    "encoder.depth_predictor.transformer",
+    "encoder.depth_predictor.pretrained",
+    "cost_volume",
+    "all_linear",
+    "all"
+  ],
+  "module_targets": [
+    "encoder.depth_predictor.transformer",
+    "encoder.depth_predictor.pretrained"
+  ],
+  "cost_volume_module": "encoder.depth_predictor",
+  "target_depth": 3
+}

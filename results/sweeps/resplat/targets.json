@@ -1,0 +1,31 @@
+{
+  "targets": [
+    "fp32_repeat",
+    "encoder.depth_predictor.pretrained",
+    "encoder.depth_predictor.transformer",
+    "encoder.pt.blocks",
+    "encoder.pt.mv_blocks",
+    "init_heads",
+    "recurrent",
+    "encoder.update_error_attn",
+    "encoder.update_module",
+    "encoder.update_head",
+    "cost_volume",
+    "cost_volume_unchunked",
+    "all_linear",
+    "all"
+  ],
+  "module_targets": [
+    "encoder.depth_predictor.pretrained",
+    "encoder.depth_predictor.transformer",
+    "encoder.pt.blocks",
+    "encoder.pt.mv_blocks",
+    "init_heads",
+    "recurrent",
+    "encoder.update_error_attn",
+    "encoder.update_module",
+    "encoder.update_head"
+  ],
+  "cost_volume_module": "encoder.depth_predictor",
+  "target_depth": null
+}

@@ -1,0 +1,23 @@
+{
+  "targets": [
+    "encoder.aggregator.patch_embed",
+    "encoder.aggregator.frame_blocks",
+    "encoder.aggregator.global_blocks",
+    "encoder.camera_head.trunk",
+    "encoder.camera_head.embed_pose",
+    "encoder.camera_head.poseLN_modulation",
+    "encoder.camera_head.pose_branch",
+    "all_linear"
+  ],
+  "module_targets": [
+    "encoder.aggregator.patch_embed",
+    "encoder.aggregator.frame_blocks",
+    "encoder.aggregator.global_blocks",
+    "encoder.camera_head.trunk",
+    "encoder.camera_head.embed_pose",
+    "encoder.camera_head.poseLN_modulation",
+    "encoder.camera_head.pose_branch"
+  ],
+  "cost_volume_module": null,
+  "target_depth": 3
+}
